@@ -42,6 +42,7 @@ from .sim import squad_scenario
 from .squads.store import SquadStore
 from .squads.agents import InvestigationWorker
 from .squads.decisions import DecisionService
+from .squads.verifier import Verifier
 
 log = logging.getLogger("twin")
 TICK_S = SIM["TICK_S"]
@@ -65,6 +66,7 @@ class TwinServer:
         self.squads.activate_run(self.run_id)
         self.squad_worker = InvestigationWorker(self.squads)
         self.squad_decisions = DecisionService(self.squads)
+        self.squad_verifier = Verifier(self.squads)
         self._pending_events: deque[tuple[str, list[dict[str, Any]]]] = deque()
         self.clients: set[WebSocket] = set()
         self.speed = 1
@@ -103,6 +105,7 @@ class TwinServer:
             try:
                 while acc >= TICK_S and n < 40:
                     self.engine.step(); acc -= TICK_S; n += 1
+                    self.squad_verifier.observe(self.engine.state)
                 if n:
                     rate_n += n
                     if now - rate_t >= 1:
@@ -162,6 +165,7 @@ class TwinServer:
                 self._pending_events.popleft()
             self.squad_worker.poll(self.run_id, self.engine.state)
             self.squad_decisions.propose(self.engine.state)
+            self.squad_verifier.observe(self.engine.state)
         except Exception as e:
             self.loop_errors += 1
             self.last_error = f"collaboration db/worker: {type(e).__name__}: {e}"[:300]
@@ -658,6 +662,18 @@ async def reinvestigate_squad(squad_id: str, request: Request) -> dict[str, Any]
     throttle(request, "mutate")
     try:
         server.squad_decisions.reinvestigate(squad_id)
+    except KeyError:
+        raise HTTPException(404, "unknown squad")
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    return server.squads.detail(squad_id)
+
+
+@app.post("/api/v1/squads/{squad_id}/reverify")
+async def reverify_squad(squad_id: str, request: Request) -> dict[str, Any]:
+    throttle(request, "mutate")
+    try:
+        server.squad_verifier.retry(squad_id, server.engine.state)
     except KeyError:
         raise HTTPException(404, "unknown squad")
     except ValueError as e:

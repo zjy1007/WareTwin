@@ -62,6 +62,10 @@ class SquadStore:
         now = time.time()
         with self.conn:
             for event in events:
+                if event["type"] == "TASK_COMPLETED" and event.get("task_id"):
+                    self.conn.execute("INSERT OR IGNORE INTO squad_task_completions VALUES(?,?,?,?)",
+                                      (run_id, event["task_id"], event["tick"], json.dumps(event)))
+                    continue
                 if event["type"] not in ("ROBOT_OFFLINE", "ROBOT_ONLINE") or not event.get("robot_id"):
                     continue
                 inserted = self.conn.execute("INSERT OR IGNORE INTO squad_source_events VALUES(?,?,?)",
@@ -225,6 +229,8 @@ class SquadStore:
         squad["commands"] = self._rows("SELECT * FROM squad_commands WHERE squad_id=? ORDER BY created_at", (squad_id,))
         for command in squad["commands"]:
             command["receipt"] = json.loads(command["receipt"]) if command["receipt"] else None
+        verification = self.conn.execute("SELECT progress FROM squad_verifications WHERE squad_id=?", (squad_id,)).fetchone()
+        squad["verification"] = json.loads(verification[0]) if verification else None
         squad["tasks"] = tasks
         squad["investigation_complete"] = len(tasks) == 2 and all(t["status"] == "COMPLETED" for t in tasks)
         squad["comments"] = self._rows("SELECT * FROM squad_comments WHERE squad_id=? ORDER BY event_sequence", (squad_id,))

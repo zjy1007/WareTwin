@@ -57,3 +57,10 @@ CREATE TABLE IF NOT EXISTS squad_commands (
   idempotency_key TEXT NOT NULL UNIQUE, status TEXT NOT NULL,
   applied_tick INTEGER, receipt TEXT, created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS squad_verifications (
+  squad_id TEXT PRIMARY KEY REFERENCES squads(id), progress TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS squad_task_completions (
+  run_id TEXT NOT NULL, task_id TEXT NOT NULL, tick INTEGER NOT NULL, event TEXT NOT NULL,
+  PRIMARY KEY(run_id,task_id)
+);
