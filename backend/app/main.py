@@ -43,6 +43,7 @@ from .squads.store import SquadStore
 from .squads.agents import InvestigationWorker
 from .squads.decisions import DecisionService
 from .squads.verifier import Verifier
+from .squads.leader import answer as factory_answer
 
 log = logging.getLogger("twin")
 TICK_S = SIM["TICK_S"]
@@ -583,6 +584,37 @@ async def get_squad_scenario() -> dict[str, Any]:
     if not evidence:
         raise HTTPException(404, "no R07 scenario in the current run")
     return evidence
+
+
+@app.websocket("/ws/squads")
+async def squad_websocket(ws: WebSocket) -> None:
+    if not origin_allowed(ws.headers.get("origin")):
+        await ws.close(code=1008)
+        return
+    try:
+        cursor = max(0, int(ws.query_params.get("after_sequence", "0")))
+    except ValueError:
+        await ws.close(code=1008)
+        return
+    await ws.accept()
+    try:
+        while True:
+            events = server.squads.events(cursor)
+            if events:
+                await ws.send_json({"type": "SQUAD_EVENTS", "events": events, "sequence": events[-1]["sequence"]})
+                cursor = events[-1]["sequence"]
+            try:
+                await asyncio.wait_for(ws.receive_text(), timeout=0.2)
+            except asyncio.TimeoutError:
+                pass
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+
+
+@app.post("/api/v1/factory-leader")
+async def query_factory_leader(body: CopilotBody, request: Request) -> dict[str, Any]:
+    throttle(request, "ai")
+    return factory_answer(server.squads, server.engine.state, body.question)
 
 
 @app.get("/api/v1/squads")

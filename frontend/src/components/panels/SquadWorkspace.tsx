@@ -1,29 +1,83 @@
 import { useState } from "react";
 import { SelectedRobotPanel, LiveCameraPanel, EventLogPanel } from "./RightPanels";
-import { Copilot } from "../ops/Copilot";
 import { useStore } from "../../state/store";
+import { squadRequest, useSquads, type TaskReference } from "../../services/squads";
 const tabs = ["详情", "Squad", "What-if", "队长"] as const;
+const labels: Record<string, string> = { INVESTIGATING: "调查中", WAITING_APPROVAL: "等待审批", EXECUTING: "执行中", VERIFYING: "验证中", RESOLVED: "已解决", BLOCKED: "已阻塞", CANCELLED: "已取消" };
+
 export function SquadWorkspace({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
   const [tab, setTab] = useState<typeof tabs[number]>("Squad");
   const [section, setSection] = useState("进展");
-  const [review, setReview] = useState(false);
-  const setDrawer = useStore((s) => s.setDrawer);
+  const [focusedTask, setFocusedTask] = useState<TaskReference | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [question, setQuestion] = useState("");
+  const [answer, setAnswer] = useState<{ text: string; tick: number; citations: Array<{ robot_id?: string; task_id?: string; squad_id?: string; event_id?: string }> } | null>(null);
+  const data = useSquads();
+  const d = data.detail;
+  const store = useStore();
+  function robot(id: string) { store.select(id); setTab("详情"); const r = store.twin.robots[id]; if (r) { store.setActiveFloor(r.floor); store.focus(r.position); } }
+  function task(t: TaskReference) {
+    const completed = d?.incident.evidence.replacement_task?.id === t.id && d.verification?.business_recovered;
+    const retained = completed ? d?.verification?.business_evidence : null;
+    const current = store.twin.tasks[t.id] ?? retained?.task ?? (completed ? { ...t, status: "COMPLETED", assigned_robot: retained?.event?.robot_id ?? t.assigned_robot } : t);
+    setFocusedTask(current);
+    const location = store.locations[current.source];
+    if (location) { store.setActiveFloor(location.floor ?? 1); store.focus([location.access_point[0], 0, location.access_point[1]]); }
+  }
+  async function act(path: string, body: unknown = {}) {
+    setBusy(true); setError("");
+    try { await squadRequest(path, body); await data.refresh(); }
+    catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+  async function ask(q: string) {
+    setBusy(true); setError("");
+    try { setAnswer(await squadRequest("factory-leader", { question: q })); }
+    catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+  const proposal = d?.decisions[d.decisions.length - 1];
+  const chain = d ? [d.incident.evidence.original_task_after ?? d.incident.evidence.original_task, d.incident.evidence.replacement_task].filter((t): t is TaskReference => !!t) : [];
   return <aside className="col-right squad-workspace" aria-label="协作工作台">
     <header className="workspace-heading">{!collapsed && <div><small>OPERATIONS WORKSPACE</small><h3>协作工作台</h3></div>}<button onClick={onToggle} aria-label={collapsed ? "展开协作工作台" : "收起协作工作台"} aria-expanded={!collapsed}>{collapsed ? "‹" : "›"}</button></header>
-    <nav className={"workspace-tabs" + (collapsed ? " vertical" : "")} aria-label="工作台导航">{tabs.map((t) => <button key={t} className={tab === t ? "active" : ""} aria-pressed={tab === t} onClick={() => { setTab(t); if (collapsed) onToggle(); }}>{t}{t === "Squad" && <sup>1</sup>}</button>)}</nav>
+    <nav className="workspace-tabs" aria-label="工作台导航">{tabs.map((t) => <button key={t} className={tab === t ? "active" : ""} aria-pressed={tab === t} onClick={() => { setTab(t); if (collapsed) onToggle(); }}>{t}{t === "Squad" && <sup>{data.squads.length}</sup>}</button>)}</nav>
     <div className="workspace-content" hidden={collapsed}>
-      <div hidden={tab !== "详情"} className="workspace-details"><SelectedRobotPanel /><LiveCameraPanel /><EventLogPanel /></div>
+      {(error || data.error) && <p role="alert">{error || data.error}</p>}
+      {!data.online && <p className="workspace-demo">请连接后端以查询真实协作记录。</p>}
+      <div hidden={tab !== "详情"}><SelectedRobotPanel /><LiveCameraPanel /><EventLogPanel /></div>
       <div hidden={tab !== "Squad"}>
-        <div className="workspace-demo">布局预览 · 纺纱场景示例数据</div><small>SQ-001 / 设备异常恢复</small><h2>RF-03 细纱机故障</h2><span className="workspace-status">● 等待审批</span><p>目标：恢复生产，降低 WO-102 延期风险。</p>
-        <div className="workspace-metrics"><div><b>2</b>受影响批次</div><div><b>3 / 5</b>处理阶段</div><div><b>1</b>待审批方案</div></div>
-        <div className="workspace-subtabs">{["进展", "任务", "活动"].map((s) => <button className={section === s ? "active" : ""} key={s} onClick={() => setSection(s)}>{s}</button>)}</div>
-        {section === "进展" && <div className="squad-timeline">{[["✓", "确认故障与影响", "Detection · RF-03 已停机，关联批次已识别"], ["✓", "检查设备和物料", "Machine / Material · RF-05 兼容，物料可用"], ["✓", "比较恢复策略", "Scheduler · 两种候选方案已完成推演"], ["4", "人工审批", "等待审核转移未开工批次方案"], ["5", "执行与验证", "审批后转运，核验到货与开工"]].map(([n, title, text], i) => <div className={"squad-step step-" + i} key={title}><span>{n}</span><div><strong>{title}</strong><p>{text}</p></div></div>)}</div>}
-        {section === "任务" && ["Machine Agent｜RF-05 兼容性检查 · 已完成", "Material Agent｜LOT-012-B 物料检查 · 已完成", "Scheduler Agent｜恢复策略比较 · 已完成", "Robot Agent｜等待审批后派发运输"].map((s) => <div className="squad-card" key={s}>{s}</div>)}
-        {section === "活动" && ["10:32 · 系统检测故障，创建小队。", "10:33 · Leader 派发设备和物料检查。", "10:34 · Scheduler 提交方案，等待审批。"].map((s) => <div className="squad-card" key={s}>{s}</div>)}
-        <div className="squad-card recommendation"><small>推荐方案 · 示例</small><h3>将未开工批次转移至 RF-05</h3><p>仅调整 LOT-012-B，通过 AMR 转运后开工。</p><button className="workspace-primary" onClick={() => setTab("What-if")}>查看方案与审批 →</button></div>
+        <button className="btn" onClick={() => store.setDrawer("scenarios")}>打开 R07 验证场景</button>
+        <button className="btn" onClick={() => data.refresh()}>刷新小队</button>
+        {!d && <p>尚无故障小队。准备场景后注入故障开始调查。</p>}
+        {data.squads.length > 0 && <select aria-label="选择小队" value={data.selected} onChange={(e) => data.select(e.target.value)}>{data.squads.map((s) => <option key={s.id} value={s.id}>{s.robot_id} · {labels[s.status]} · {s.id.slice(0, 11)}</option>)}</select>}
+        {d && <>
+          <small>{d.id} · 运行 {d.run_id}</small><h2><button className="cite" onClick={() => robot(d.incident.robot_id)}>{d.incident.robot_id}</button> 故障处理</h2>
+          <p role="status">{labels[d.status] ?? d.status}</p>{d.reason && <p>{d.reason}</p>}
+          <p>故障 Tick {d.incident.fault_tick} · <button className="cite" onClick={() => store.setModal("audit")}>{d.incident.source_event_id}</button></p>
+          {focusedTask && <section className="squad-card" aria-label="所选任务详情"><h3>{focusedTask.id} · 任务详情</h3><p>{focusedTask.status} · {focusedTask.source} → {focusedTask.destination}</p><p>承接机器人 {focusedTask.assigned_robot ?? "待分配"}</p><button className="btn" onClick={() => setFocusedTask(null)}>关闭任务详情</button></section>}
+          <p>任务链：{chain.length ? chain.map((t, i) => <span key={t.id}>{i > 0 && " → "}<button className="cite" onClick={() => task(t)}>{t.id}</button></span>) : "无原任务，仅设备恢复"}</p>
+          <div className="workspace-metrics"><div><b>{d.verification?.device_recovered ? "已通过" : "待验证"}</b>设备恢复</div><div><b>{d.verification && !d.verification.business_applicable ? "不适用" : d.verification?.business_recovered ? "已完成" : "待完成"}</b>任务恢复</div></div>
+          <div className="workspace-subtabs">{["进展", "任务", "活动"].map((s) => <button className={section === s ? "active" : ""} key={s} onClick={() => setSection(s)}>{s}</button>)}</div>
+          {section === "任务" && d.tasks.map((t) => <div className="squad-card" key={t.id}><strong>{t.role} Agent · {t.status}</strong><p>尝试 {t.attempt_count} 次 {t.result && `· 证据 Tick ${t.result.tick}`}</p><p>{t.result?.summary ?? t.error}</p>{t.attempts.map((a) => <p key={a.number}>#{a.number} {a.status} {a.error}</p>)}{t.status === "FAILED" && <button disabled={busy} onClick={() => act(`squad-tasks/${t.id}/retry`)}>重试调查</button>}</div>)}
+          {section === "活动" && d.comments.map((c) => <div className="squad-card" key={c.id}>#{c.event_sequence} · {c.text}</div>)}
+          {section === "进展" && <>
+            <p>调查 {d.tasks.filter((t) => t.status === "COMPLETED").length}/2 · 稳定观察 {d.verification?.stable_ticks ?? 0}/10 Tick</p>
+            {proposal && <div className="squad-card"><h3>解除 {d.incident.robot_id} 仿真故障 · 方案 v{proposal.version}</h3><p>{proposal.basis.summary}</p><small>{proposal.id}</small>
+              {d.status === "WAITING_APPROVAL" && <><button className="workspace-primary" disabled={busy || !data.online} onClick={() => act(`squads/${d.id}/approve`, { decision_id: proposal.id, version: proposal.version, approved: true })}>批准解除 {d.incident.robot_id} 仿真故障</button><button className="btn" disabled={busy} onClick={() => act(`squads/${d.id}/approve`, { decision_id: proposal.id, version: proposal.version, approved: false })}>拒绝方案</button></>}
+            </div>}
+            {d.commands.map((c) => <p key={c.id}>命令 {c.id} · {c.status} · 应用 Tick {c.applied_tick ?? "—"}</p>)}
+            {d.status === "BLOCKED" && <><button className="btn" disabled={busy} onClick={() => act(`squads/${d.id}/reinvestigate`)}>重新调查</button><button className="btn" disabled={busy} onClick={() => act(`squads/${d.id}/reverify`)}>重新验证</button></>}
+            {d.verification && <details><summary>设备与任务验证证据</summary><pre style={{whiteSpace: "pre-wrap", overflowWrap: "anywhere"}}>{JSON.stringify(d.verification, null, 2)}</pre></details>}
+            <details><summary>查看持久化证据（{d.evidence.length}）</summary>{d.evidence.map((e) => <details key={e.id}><summary>{e.kind} · Tick {e.tick}</summary><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{JSON.stringify(e.body, null, 2)}</pre></details>)}</details>
+          </>}
+        </>}
       </div>
-      <div hidden={tab !== "What-if"}><div className="workspace-demo">指标为示例，不是仿真结果</div><small>SQ-001 / 恢复策略对比</small><h2>选择恢复方案</h2><p>同一故障后快照 · 相同推演周期</p><table className="workspace-comparison"><thead><tr><th>指标</th><th>等待维修</th><th>转移批次</th></tr></thead><tbody><tr><td>预计延期</td><td>40 min</td><td>18 min</td></tr><tr><td>新增运输</td><td>0 次</td><td>1 次</td></tr><tr><td>工艺 / 物料</td><td>通过</td><td>通过</td></tr></tbody></table><div className="squad-card"><h3>拟执行动作</h3><p>1. 预留 RF-05 产能<br />2. 创建 LOT-012-B 转运任务<br />3. 到货后按新排程开工</p></div><button className="workspace-primary" onClick={() => setReview(true)}>模拟审批交互</button>{review && <div className="workspace-demo" role="status">审批交互已验证，未提交生产命令。</div>}<button className="btn-outline" onClick={() => setDrawer("whatif")}>打开现有仓储 What-if 工具 ↗</button></div>
-      <div hidden={tab !== "队长"}><div className="workspace-demo">现有仓储 Copilot · 纺纱查询待接入</div><Copilot /></div>
-    </div>{!collapsed && <footer className="workspace-footer">● 布局原型 · Squad 为示例，设备详情使用现有状态</footer>}
+      <div hidden={tab !== "What-if"}><h2>仓储 What-if</h2><p>复制当前仓储仿真，比较候选场景。恢复审批由 Squad 中的真实方案处理。</p><button className="workspace-primary" onClick={() => store.setDrawer("whatif")}>打开仓储 What-if 工具</button></div>
+      <div hidden={tab !== "队长"}><h2>Factory Leader</h2><p>查询当前运行的仓库、小队和待审批事项。</p>{["仓库摘要", "小队进展", "待审批事项"].map((q) => <button className="chip" disabled={busy || !data.online} key={q} onClick={() => ask(q)}>{q}</button>)}
+        <form onSubmit={(e) => { e.preventDefault(); void ask(question); }}><input aria-label="队长查询" value={question} onChange={(e) => setQuestion(e.target.value)} /><button className="btn" disabled={busy || !data.online}>查询</button></form>
+        {answer && <><p style={{ whiteSpace: "pre-wrap" }}>{answer.text}</p><small>查询 Tick {answer.tick}</small><p>{answer.citations.map((c, i) => <button className="cite" key={i} onClick={() => { if (c.robot_id) robot(c.robot_id); else if (c.squad_id) { data.select(c.squad_id); setTab("Squad"); } else store.setModal(c.task_id ? "tasks" : "audit"); }}>{c.robot_id ?? c.task_id ?? c.squad_id?.slice(0, 11) ?? c.event_id}</button>)}</p></>}
+      </div>
+    </div>{!collapsed && <footer className="workspace-footer">● 后端持久化协作数据 · {data.online ? "已连接" : "离线"}</footer>}
   </aside>;
 }

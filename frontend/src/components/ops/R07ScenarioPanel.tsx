@@ -46,8 +46,8 @@ export function R07ScenarioPanel() {
   }
 
   return <section className="inj-row" aria-label="R07 Squad 验证场景">
-    <div className="inj-head"><b>R07 Squad 验证场景 · M1</b></div>
-    <p className="inj-desc">准备会重置当前仿真。故障后自动暂停，保留原生任务转交。此处展示场景证据；小队调查可通过后端 API 查询，审批尚未接入。</p>
+    <div className="inj-head"><b>R07 Squad 验证场景</b></div>
+    <p className="inj-desc">准备会重置当前仿真。故障后自动暂停，保留原生任务转交。此处展示场景证据；调查、审批及双结果验证在右侧 Squad 工作台完成。</p>
     <div className="inj-ctl">
       <button className="btn danger" disabled={source !== "online" || busy} onClick={() => setConfirmReset(true)}>重置并准备 R07</button>
       <button className="btn warn" disabled={source !== "online" || busy || evidence?.phase !== "PREPARED"} onClick={() => act("fail")}>注入故障并暂停</button>
