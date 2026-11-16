@@ -7,6 +7,7 @@ state 以純 dict 表示（與 TwinState JSON 完全一致），Pydantic 驗證�
 from __future__ import annotations
 
 import math
+from copy import deepcopy
 from typing import Any, Optional
 
 from .astar import NavGrid, astar, cell_center, is_walkable, nearest_walkable, to_cell
@@ -1482,14 +1483,19 @@ class SimEngine:
             if k == "ROBOT_FAILURE":
                 r = S["robots"].get(inj["robot_id"])
                 if r:
+                    before = deepcopy(r)
                     self._set_fsm(r, "OFFLINE"); r["velocity"] = 0
                     t = S["tasks"].get(r["current_task_id"]) if r["current_task_id"] else None
+                    original = deepcopy(t)
+                    nt = None
                     if t:
                         t["status"] = "TRANSFERRED"; t["completed_tick"] = now
                         nt = self.create_task(t["type"], "HIGH", t["source"], t["destination"]); nt["parent_task_id"] = t["id"]
                     r["current_task_id"] = None; r["path"] = []
                     self.release_robot_from_lift(r["id"]); self.rt[r["id"]].pending = None
-                    self.emit("ROBOT_OFFLINE", "USER", "CRITICAL", f"{r['id']} failure injected — OFFLINE", robot_id=r["id"])
+                    self.emit("ROBOT_OFFLINE", "USER", "CRITICAL", f"{r['id']} failure injected — OFFLINE", robot_id=r["id"],
+                              payload={"robot_before": before, "original_task": original,
+                                       "original_task_after": deepcopy(t), "replacement_task": deepcopy(nt)})
                     self._raise_alert(f"off-{r['id']}", "CRITICAL", f"{r['id']}  Offline", "Robot failure", robot_id=r["id"])
             elif k == "ROBOT_BATTERY_SET":
                 r = S["robots"].get(inj["robot_id"])
