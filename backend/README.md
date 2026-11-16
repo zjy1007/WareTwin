@@ -36,17 +36,22 @@ python -m pytest -q          # 32 tests：PRNG 與 JS 逐 bit 一致、A*、20 �
 
 ## API
 
-### R07 Squad（M1 / M2）
+### R07 Squad（M1–M5）
 
-前端 **Scenarios → R07 Squad 验证场景** 可确认重置到 seed=42，准备空载 R07、注入故障并自动暂停。后端自动建立持久化小队，两个确定性调查处理器在暂停时仍通过墙钟工作，不需要 LLM。当前实现到调查完成；Leader 提案、人工审批与自动恢复仍待 M3/M4，不能将调查完成视为故障已恢复。
+前端 **Scenarios → R07 Squad 验证场景** 可确认重置到 seed=42，准备空载 R07、注入故障并自动暂停。后端自动建立持久化小队，两个确定性调查处理器在暂停时仍通过墙钟工作，不需要 LLM。两项调查完成后自动生成版本化方案。右侧 Squad 工作台可批准解除仿真故障；命令应用后恢复 1×，Verifier 逐 Tick 检查设备连续稳定 10 Tick 与替代任务完成，双结果通过才 RESOLVED。设备恢复与业务恢复分别展示。
 
 - `POST /api/v1/scenarios/r07/start`：`{"confirm_reset":true}`，重置并准备。
 - `POST /api/v1/scenarios/r07/fail`：`{"run_id":"准备返回的运行 ID"}`，只注入一次；`GET /api/v1/scenarios/r07` 读取证据。
 - `GET /api/v1/squads?run_id=...`、`GET /api/v1/squads/{id}`：小队、任务、尝试与结构化证据，省略 run_id 则查询历史。
 - `POST /api/v1/squad-tasks/{id}/retry`：重试当前运行中失败的调查，保留历史。
-- `GET /api/v1/squad-events?after_sequence=0`：持久化业务事件重放；独立 `/ws/squads` 留待 M5。
+- `GET /api/v1/squad-events?after_sequence=0`：持久化业务事件重放；独立 `/ws/squads?after_sequence=0` 推送同一事件流，断线后通过游标补偿。
 
-使用单个后端进程；仿真引擎不跨进程恢复。RESET/重启会取消旧运行中未完成的小队，历史保留。完整实施记录见根目录 `R07_SQUAD_IMPLEMENTATION.md`。专项检查：`python -m pytest tests/test_squad_scenario.py tests/test_squads.py -q`。
+- `POST /api/v1/squads/{id}/approve`：`{"decision_id":"...","version":1,"approved":true}`，人工批准并执行唯一命令；false 拒绝。
+- `POST /api/v1/squad-commands/{id}/execute`：幂等执行或读取已应用回执。
+- `POST /api/v1/squads/{id}/reinvestigate`、`POST /api/v1/squads/{id}/reverify`：重新调查/超时重验。
+- `POST /api/v1/factory-leader`：`{"question":"小队进展"}`，返回当前运行摘要与设备、任务、小队引用。
+
+使用单个后端进程；仿真引擎不跨进程恢复。RESET/重启会取消旧运行中未完成的小队，历史保留。完整实施记录见根目录 `R07_SQUAD_IMPLEMENTATION.md`。专项检查：`python -m pytest tests/test_squad*.py -q`。
 
 ### 原有仿真接口
 
