@@ -21,11 +21,21 @@ class TwinDB:
             CREATE INDEX IF NOT EXISTS ix_events_run_tick ON events(run_id, tick);
             CREATE TABLE IF NOT EXISTS kpi_snapshots (run_id TEXT, tick INTEGER, kpi TEXT, PRIMARY KEY(run_id, tick));
             CREATE TABLE IF NOT EXISTS decisions (run_id TEXT, id TEXT, tick INTEGER, decision TEXT, PRIMARY KEY(run_id, id));
+            CREATE TABLE IF NOT EXISTS squad_scenarios (run_id TEXT PRIMARY KEY, evidence TEXT NOT NULL);
             """
         )
 
     def ping(self) -> None:
         self.conn.execute("SELECT 1").fetchone()
+
+    def save_squad_scenario(self, evidence: dict[str, Any]) -> None:
+        with self.conn:
+            self.conn.execute("INSERT OR REPLACE INTO squad_scenarios(run_id,evidence) VALUES(?,?)",
+                              (evidence["run_id"], json.dumps(evidence)))
+
+    def get_squad_scenario(self, run_id: str) -> dict[str, Any] | None:
+        row = self.conn.execute("SELECT evidence FROM squad_scenarios WHERE run_id=?", (run_id,)).fetchone()
+        return json.loads(row[0]) if row else None
 
     def insert_events(self, run_id: str, events: Iterable[dict[str, Any]]) -> None:
         rows = [(run_id, e["id"], e["tick"], e["type"], e["source"], e["severity"], e["message"], e.get("robot_id"), e.get("task_id"),

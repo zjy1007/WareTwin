@@ -21,7 +21,7 @@ from typing import Any, Callable
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import TypeAdapter, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 try:
     from dotenv import load_dotenv
@@ -37,6 +37,7 @@ from .schema import (ClearInjectionBody, ClientMessage, CopilotBody, NewTask, Sc
 from .sim.engine import SimEngine, SIM
 from .sim.whatif import run_whatif, WhatIfBusy
 from .sim.navgrid import load_layout
+from .sim import squad_scenario
 
 log = logging.getLogger("twin")
 TICK_S = SIM["TICK_S"]
@@ -312,14 +313,18 @@ class TwinServer:
             extra = [((self.engine.clone() if run_b else None), self.engine.clone()) for _ in range(n - 1)]
             return await asyncio.to_thread(run_whatif, base, scen, req, start_tick, extra, progress)
 
+    def install_engine(self, engine: SimEngine, run_id: str) -> None:
+        self.engine = engine
+        self.run_id = run_id
+        self._prev = {}; self._prev_subsys = ""; self._prev_decision = ""; self._sent_decision = ""
+        self.last_sent_tick = engine.state["sim"]["tick"]
+        self.last_progress = time.monotonic()
+        self._snapshot_prev()
+
     def reset(self, seed: int | None = None) -> None:
         if seed is not None:
             self.seed = seed
-        self.engine = SimEngine(self.layout, seed=self.seed)
-        self.run_id = uuid.uuid4().hex[:8]
-        self._prev = {}; self._prev_subsys = ""; self._prev_decision = ""; self._sent_decision = ""
-        self.last_sent_tick = 0
-        self._snapshot_prev()
+        self.install_engine(SimEngine(self.layout, seed=self.seed), uuid.uuid4().hex[:8])
 
 
 server = TwinServer(seed=int(os.environ.get("TWIN_SEED", "42")), db_path=os.environ.get("TWIN_DB", "twin.db"))
@@ -498,6 +503,64 @@ async def post_inject(body: dict[str, Any], request: Request) -> dict[str, Any]:
         raise HTTPException(400, str(e)[:300])
     server.engine.inject(inj.model_dump(exclude_none=True))
     return {"ok": True}
+
+
+class StartSquadScenario(BaseModel):
+    confirm_reset: bool = False
+
+
+class FailSquadScenario(BaseModel):
+    run_id: str
+
+
+@app.post("/api/v1/scenarios/r07/start")
+async def start_squad_scenario(body: StartSquadScenario, request: Request) -> dict[str, Any]:
+    throttle(request, "mutate")
+    if not body.confirm_reset:
+        raise HTTPException(400, "confirm_reset=true required: this replaces the current simulation")
+    run_id = uuid.uuid4().hex[:8]
+    try:
+        engine, evidence = squad_scenario.prepare(server.layout, run_id)
+        server.db.save_squad_scenario(evidence)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    server.seed = 42
+    server.install_engine(engine, run_id)
+    server.paused = True
+    server.speed = 1
+    await server.after_ticks()
+    await server.broadcast(server.full_message())
+    return evidence
+
+
+@app.get("/api/v1/scenarios/r07")
+async def get_squad_scenario() -> dict[str, Any]:
+    evidence = server.db.get_squad_scenario(server.run_id)
+    if not evidence:
+        raise HTTPException(404, "no R07 scenario in the current run")
+    return evidence
+
+
+@app.post("/api/v1/scenarios/r07/fail")
+async def fail_squad_scenario(body: FailSquadScenario, request: Request) -> dict[str, Any]:
+    throttle(request, "mutate")
+    if body.run_id != server.run_id:
+        raise HTTPException(409, "scenario belongs to an old run")
+    evidence = server.db.get_squad_scenario(server.run_id)
+    if not evidence:
+        raise HTTPException(409, "prepare the R07 scenario first")
+    if evidence["phase"] == "FAULT_INJECTED":
+        return evidence
+    try:
+        engine, evidence = squad_scenario.fail(server.engine, evidence)
+        server.db.save_squad_scenario(evidence)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    server.engine = engine
+    server.paused = True
+    server.speed = 1
+    await server.after_ticks()
+    return evidence
 
 
 @app.post("/api/inject/clear")
