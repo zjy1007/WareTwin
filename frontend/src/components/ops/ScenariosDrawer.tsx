@@ -7,6 +7,7 @@ import { useFocusTrap } from "../ui/useFocusTrap";
 import { layout, useStore } from "../../state/store";
 import { simControl } from "../../simulation/runner";
 import type { ScenarioInjection } from "../../schema/twin_state";
+import { R07ScenarioPanel } from "./R07ScenarioPanel";
 
 export function ScenariosDrawer() {
   const open = useStore((s) => s.drawer === "scenarios");
@@ -41,6 +42,7 @@ export function ScenariosDrawer() {
       <header className="drawer-h"><span>Scenario Injection</span><button className="icon-btn" aria-label="Close" onClick={() => setDrawer(null)}>✕</button></header>
       <div className="drawer-b">
         <p className="hint">Inject failures into the LIVE simulation and watch the Fleet Manager, A* planner and KPIs react. Each row maps to a demo scenario.</p>
+        <R07ScenarioPanel />
 
         <Row title="Robot Failure" demo="05" desc="Robot goes offline; its task is re-queued to another robot">
           <select value={robot} onChange={(e) => setRobot(e.target.value)}>{robots.map((r) => <option key={r.id} value={r.id}>{r.id} · {r.status.toLowerCase()} · {Math.round(r.battery)}%</option>)}</select>
