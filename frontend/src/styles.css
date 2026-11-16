@@ -337,3 +337,24 @@ table.dt.full td { white-space: normal; }
 .lift-lbl b { font-size: 11.5px; letter-spacing: .02em; }
 .lift-lbl span { color: #8b98ad; font-size: 9.5px; }
 .lift-lbl .lift-sign { color: #eab308; font-size: 8px; letter-spacing: .04em; }
+
+/* Collapsible Squad layout prototype */
+.shell-body.workspace-layout { --side-r: 420px; }
+.shell-body.workspace-collapsed { --side-r: 64px; }
+.squad-workspace { gap: 0; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+.workspace-heading { display: flex; justify-content: space-between; align-items: center; padding: 16px; }
+.workspace-heading small { display:block; font-size: 9px; letter-spacing: .12em; color: var(--muted); margin-bottom: 6px; }
+.workspace-heading button { border: 1px solid var(--border-strong); border-radius: 4px; min-width: 28px; height: 28px; font-size: 22px; }
+.workspace-tabs { display: flex; gap: 4px; padding: 0 10px 12px; border-bottom: 1px solid var(--border); }
+.workspace-tabs button { flex: 1; padding: 10px 4px; color: var(--muted); border-radius: 5px; }.workspace-tabs .active, .workspace-subtabs .active { background: #172c4d; color: #93c5fd; }
+.workspace-tabs sup { background: #2563eb; color: white; padding: 1px 4px; border-radius: 4px; margin-left: 4px; font-size: 9px; }.workspace-tabs.vertical { flex-direction: column; padding: 4px; gap: 10px; }.vertical button { font-size: 11px; padding: 14px 0; }
+.workspace-content { flex: 1; min-height: 0; overflow: auto; padding: 16px; }.workspace-content[hidden], .workspace-content [hidden] { display: none !important; }.workspace-content h2 { font-size: 21px; margin: 10px 0 16px; }.workspace-content p { color: var(--muted); font-size: 12px; line-height: 1.9; margin-top: 12px; }.workspace-content small { color: var(--muted); font-size: 10px; }
+.workspace-demo { font-size: 11px; padding: 10px; border: 1px solid #534321; background: #292315; color: #d7bc7b; border-radius: 5px; margin-bottom: 18px; }
+.workspace-status { color: #fbbf24; background: #352a15; padding: 5px 8px; border-radius: 4px; font-size: 11px; }
+.workspace-metrics { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--border); border-radius: 6px; margin: 20px 0; padding: 14px 0; }.workspace-metrics div { text-align: center; font-size: 10px; color: var(--muted); border-right: 1px solid var(--border); }.workspace-metrics div:last-child { border: 0; }.workspace-metrics b { display: block; color: var(--text); font-size: 21px; margin-bottom: 7px; }
+.workspace-subtabs { display: flex; gap: 8px; border-bottom: 1px solid var(--border); margin-bottom: 22px; }.workspace-subtabs button { padding: 9px 14px; border-radius: 4px; color: var(--muted); }
+.squad-step { display: flex; gap: 12px; padding-bottom: 25px; }.squad-step > span { flex-shrink: 0; width: 25px; height: 25px; display: grid; place-items: center; border-radius: 50%; background: #103429; color: #4ade80; font-size: 11px; }.squad-step strong { font-size: 12px; }.squad-step p { margin-top: 5px; font-size: 11px; }.step-3 > span { background: #3c3019; color: #fbbf24; }.step-4 > span { background: #192234; color: var(--muted); }
+.squad-card { border: 1px solid var(--border); border-radius: 6px; padding: 14px; margin-bottom: 12px; font-size: 12px; }.squad-card h3 { font-size: 13px; margin-top: 8px; }.recommendation { background: #101e33; border-color: #294565; }
+.workspace-primary { display: block; width: 100%; background: #2563eb; border-radius: 5px; padding: 11px; margin: 16px 0 10px; font-weight: 600; }.workspace-primary:hover { background: #3478ed; }.workspace-footer { border-top: 1px solid var(--border); padding: 12px; font-size: 9px; color: var(--muted); }
+.workspace-comparison { width: 100%; border-collapse: collapse; margin: 22px 0; font-size: 12px; }.workspace-comparison th, .workspace-comparison td { padding: 13px 5px; text-align: left; border-bottom: 1px solid var(--border); }.workspace-comparison th { color: var(--muted); }.workspace-comparison td:last-child { color: #86efac; }
+.workspace-details { display: flex; flex-direction: column; gap: 12px; }.workspace-details .panel { flex-shrink: 0; }.workspace-content .copilot { min-height: 420px; }

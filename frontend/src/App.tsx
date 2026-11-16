@@ -4,7 +4,7 @@ import { TopBar } from "./components/shell/TopBar";
 import { useSimulationRunner } from "./simulation/runner";
 import { Viewport } from "./components/views/Viewport";
 import { AlertsPanel, FleetOverviewPanel, SystemStatusPanel, TaskOverviewPanel } from "./components/panels/LeftPanels";
-import { EventLogPanel, LiveCameraPanel, SelectedRobotPanel } from "./components/panels/RightPanels";
+import { SquadWorkspace } from "./components/panels/SquadWorkspace";
 import { RobotStatusPanel, TaskQueuePanel, ThroughputPanel } from "./components/panels/BottomPanels";
 import { ScenariosDrawer } from "./components/ops/ScenariosDrawer";
 import { OpsDrawer } from "./components/ops/OpsDrawer";
@@ -63,10 +63,11 @@ function NarrowScreenGate({ children }: { children: React.ReactNode }) {
 function Console() {
   useFitScale();
   useSimulationRunner();
+  const [workspaceCollapsed, setWorkspaceCollapsed] = useState(false);
   return (
     <div className="shell">
       <TopBar />
-      <div className="shell-body">
+      <div className={"shell-body workspace-layout" + (workspaceCollapsed ? " workspace-collapsed" : "")}>
         <aside className="col-left">
           <FleetOverviewPanel />
           <TaskOverviewPanel />
@@ -74,11 +75,7 @@ function Console() {
           <AlertsPanel />
         </aside>
         <main className="center"><Viewport /></main>
-        <aside className="col-right">
-          <SelectedRobotPanel />
-          <LiveCameraPanel />
-          <EventLogPanel />
-        </aside>
+        <SquadWorkspace collapsed={workspaceCollapsed} onToggle={() => setWorkspaceCollapsed((v) => !v)} />
         <footer className="bottom">
           <TaskQueuePanel />
           <ThroughputPanel />
