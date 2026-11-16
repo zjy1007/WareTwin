@@ -16,6 +16,7 @@ import os
 import time
 import uuid
 from contextlib import asynccontextmanager
+from collections import deque
 from typing import Any, Callable
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
@@ -38,6 +39,8 @@ from .sim.engine import SimEngine, SIM
 from .sim.whatif import run_whatif, WhatIfBusy
 from .sim.navgrid import load_layout
 from .sim import squad_scenario
+from .squads.store import SquadStore
+from .squads.agents import InvestigationWorker
 
 log = logging.getLogger("twin")
 TICK_S = SIM["TICK_S"]
@@ -57,6 +60,10 @@ class TwinServer:
         self.engine = SimEngine(self.layout, seed=seed)
         self.run_id = uuid.uuid4().hex[:8]
         self.db = TwinDB(db_path)
+        self.squads = SquadStore(self.db.conn)
+        self.squads.activate_run(self.run_id)
+        self.squad_worker = InvestigationWorker(self.squads)
+        self._pending_events: deque[tuple[str, list[dict[str, Any]]]] = deque()
         self.clients: set[WebSocket] = set()
         self.speed = 1
         self.paused = False
@@ -76,10 +83,17 @@ class TwinServer:
         acc = 0.0
         last = time.perf_counter()
         rate_n, rate_t = 0, last
+        last_maintenance = 0.0
         while True:
             await asyncio.sleep(0.01)
             now = time.perf_counter()
             dt = min(0.25, now - last); last = now
+            if now - last_maintenance >= 0.1:
+                if (self.paused or self.speed == 0) and self.engine.new_events:
+                    await self.after_ticks()
+                else:
+                    self.collaboration_maintenance()
+                last_maintenance = now
             if self.paused or self.speed == 0:
                 continue
             acc += dt * self.speed
@@ -106,11 +120,10 @@ class TwinServer:
         S = eng.state
         S["sim"]["speed"] = self.speed
         S["sim"]["mode"] = "PAUSED" if self.paused else "LIVE"
-        events = eng.new_events; eng.new_events = []
+        events = self.capture_events()
+        self.collaboration_maintenance()
         tick = S["sim"]["tick"]
         try:
-            if events:
-                self.db.insert_events(self.run_id, events)
             if S["recent_decisions"] and S["recent_decisions"][0]["id"] != self._prev_decision:
                 self._prev_decision = S["recent_decisions"][0]["id"]
                 self.db.insert_decisions(self.run_id, S["recent_decisions"][:5])
@@ -130,6 +143,26 @@ class TwinServer:
             for fl in eng.traffic:   # 每樓一份（round-5 修正）
                 await self.broadcast({"type": "HEATMAP", "layer": self.heatmap_layer("CONGESTION", eng.traffic[fl], fl)})
                 await self.broadcast({"type": "HEATMAP", "layer": self.heatmap_layer("TRAFFIC", eng.traffic_short[fl], fl)})
+
+    def capture_events(self) -> list[dict[str, Any]]:
+        events = self.engine.new_events
+        if events:
+            self._pending_events.append((self.run_id, events))
+            self.engine.new_events = []
+        return events
+
+    def collaboration_maintenance(self) -> None:
+        try:
+            while self._pending_events:
+                run_id, events = self._pending_events[0]
+                self.squads.consume(run_id, events)
+                self.db.insert_events(run_id, events)
+                self._pending_events.popleft()
+            self.squad_worker.poll(self.run_id, self.engine.state)
+        except Exception as e:
+            self.loop_errors += 1
+            self.last_error = f"collaboration db/worker: {type(e).__name__}: {e}"[:300]
+            log.warning("collaboration maintenance failed: %s", self.last_error)
 
     # ── diff ────────────────────────────────────────────────
     SECTIONS = ("tasks", "lifts", "zones", "conveyors", "cameras", "sensors", "people", "alerts")
@@ -314,6 +347,9 @@ class TwinServer:
             return await asyncio.to_thread(run_whatif, base, scen, req, start_tick, extra, progress)
 
     def install_engine(self, engine: SimEngine, run_id: str) -> None:
+        # Preserve the outgoing run's events even if SQLite is temporarily down.
+        self.squads.activate_run(run_id)
+        self.capture_events()
         self.engine = engine
         self.run_id = run_id
         self._prev = {}; self._prev_subsys = ""; self._prev_decision = ""; self._sent_decision = ""
@@ -448,6 +484,7 @@ def health_payload() -> dict[str, Any]:
         db_ok = False
     ok = task_alive and not stalled
     return {"ok": ok, "run_id": server.run_id, "tick": S["sim"]["tick"], "speed": server.speed, "paused": server.paused,
+            "pending_event_batches": len(server._pending_events),
             "clients": len(server.clients), "tick_rate": round(server.tick_rate_actual, 1), "robots": len(S["robots"]),
             "sim_task_alive": task_alive, "stalled": stalled, "db_ok": db_ok, "loop_errors": server.loop_errors, "last_error": server.last_error}
 
@@ -539,6 +576,36 @@ async def get_squad_scenario() -> dict[str, Any]:
     if not evidence:
         raise HTTPException(404, "no R07 scenario in the current run")
     return evidence
+
+
+@app.get("/api/v1/squads")
+async def list_squads(run_id: str | None = None) -> list[dict[str, Any]]:
+    return server.squads.list_squads(run_id)
+
+
+@app.get("/api/v1/squads/{squad_id}")
+async def get_squad(squad_id: str) -> dict[str, Any]:
+    detail = server.squads.detail(squad_id)
+    if detail is None:
+        raise HTTPException(404, "unknown squad")
+    return detail
+
+
+@app.post("/api/v1/squad-tasks/{task_id}/retry")
+async def retry_squad_task(task_id: str, request: Request) -> dict[str, Any]:
+    throttle(request, "mutate")
+    try:
+        server.squads.retry(task_id)
+    except KeyError:
+        raise HTTPException(404, "unknown investigation task")
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    return {"ok": True}
+
+
+@app.get("/api/v1/squad-events")
+async def get_squad_events(after_sequence: int = Query(0, ge=0), limit: int = Query(200, ge=1, le=2000)) -> list[dict[str, Any]]:
+    return server.squads.events(after_sequence, limit)
 
 
 @app.post("/api/v1/scenarios/r07/fail")

@@ -22,6 +22,8 @@ class TwinDB:
             CREATE TABLE IF NOT EXISTS kpi_snapshots (run_id TEXT, tick INTEGER, kpi TEXT, PRIMARY KEY(run_id, tick));
             CREATE TABLE IF NOT EXISTS decisions (run_id TEXT, id TEXT, tick INTEGER, decision TEXT, PRIMARY KEY(run_id, id));
             CREATE TABLE IF NOT EXISTS squad_scenarios (run_id TEXT PRIMARY KEY, evidence TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS audit_event_keys (run_id TEXT, id TEXT, PRIMARY KEY(run_id,id));
+            INSERT OR IGNORE INTO audit_event_keys SELECT run_id,id FROM events;
             """
         )
 
@@ -41,8 +43,10 @@ class TwinDB:
         rows = [(run_id, e["id"], e["tick"], e["type"], e["source"], e["severity"], e["message"], e.get("robot_id"), e.get("task_id"),
                  e.get("zone_id"), e.get("conveyor_id"), e.get("camera_id"), json.dumps(e.get("payload")) if e.get("payload") else None) for e in events]
         if rows:
-            self.conn.executemany("INSERT INTO events(run_id,id,tick,type,source,severity,message,robot_id,task_id,zone_id,conveyor_id,camera_id,payload) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
-            self.conn.commit()
+            with self.conn:
+                for row in rows:
+                    if self.conn.execute("INSERT OR IGNORE INTO audit_event_keys VALUES(?,?)", row[:2]).rowcount:
+                        self.conn.execute("INSERT INTO events(run_id,id,tick,type,source,severity,message,robot_id,task_id,zone_id,conveyor_id,camera_id,payload) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", row)
 
     def insert_kpi(self, run_id: str, tick: int, kpi: dict[str, Any]) -> None:
         self.conn.execute("INSERT OR REPLACE INTO kpi_snapshots(run_id,tick,kpi) VALUES(?,?,?)", (run_id, tick, json.dumps(kpi)))
