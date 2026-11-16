@@ -41,3 +41,19 @@ CREATE TABLE IF NOT EXISTS squad_events (
   sequence INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL, squad_id TEXT NOT NULL,
   type TEXT NOT NULL, created_at REAL NOT NULL, payload TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS squad_decisions (
+  id TEXT PRIMARY KEY, squad_id TEXT NOT NULL REFERENCES squads(id), version INTEGER NOT NULL,
+  run_id TEXT NOT NULL, cycle INTEGER NOT NULL, action TEXT NOT NULL,
+  status TEXT NOT NULL, basis TEXT NOT NULL, created_at REAL NOT NULL,
+  UNIQUE(squad_id,version)
+);
+CREATE TABLE IF NOT EXISTS squad_approvals (
+  decision_id TEXT PRIMARY KEY REFERENCES squad_decisions(id), version INTEGER NOT NULL,
+  approved INTEGER NOT NULL, actor TEXT NOT NULL, created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS squad_commands (
+  id TEXT PRIMARY KEY, decision_id TEXT NOT NULL UNIQUE REFERENCES squad_decisions(id),
+  squad_id TEXT NOT NULL, run_id TEXT NOT NULL, cycle INTEGER NOT NULL,
+  idempotency_key TEXT NOT NULL UNIQUE, status TEXT NOT NULL,
+  applied_tick INTEGER, receipt TEXT, created_at REAL NOT NULL
+);

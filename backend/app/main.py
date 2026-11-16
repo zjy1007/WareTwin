@@ -41,6 +41,7 @@ from .sim.navgrid import load_layout
 from .sim import squad_scenario
 from .squads.store import SquadStore
 from .squads.agents import InvestigationWorker
+from .squads.decisions import DecisionService
 
 log = logging.getLogger("twin")
 TICK_S = SIM["TICK_S"]
@@ -63,6 +64,7 @@ class TwinServer:
         self.squads = SquadStore(self.db.conn)
         self.squads.activate_run(self.run_id)
         self.squad_worker = InvestigationWorker(self.squads)
+        self.squad_decisions = DecisionService(self.squads)
         self._pending_events: deque[tuple[str, list[dict[str, Any]]]] = deque()
         self.clients: set[WebSocket] = set()
         self.speed = 1
@@ -159,6 +161,7 @@ class TwinServer:
                 self.db.insert_events(run_id, events)
                 self._pending_events.popleft()
             self.squad_worker.poll(self.run_id, self.engine.state)
+            self.squad_decisions.propose(self.engine.state)
         except Exception as e:
             self.loop_errors += 1
             self.last_error = f"collaboration db/worker: {type(e).__name__}: {e}"[:300]
@@ -606,6 +609,60 @@ async def retry_squad_task(task_id: str, request: Request) -> dict[str, Any]:
 @app.get("/api/v1/squad-events")
 async def get_squad_events(after_sequence: int = Query(0, ge=0), limit: int = Query(200, ge=1, le=2000)) -> list[dict[str, Any]]:
     return server.squads.events(after_sequence, limit)
+
+
+class SquadApprovalBody(BaseModel):
+    decision_id: str
+    version: int
+    approved: bool
+    actor: str = "local-operator"
+
+
+@app.post("/api/v1/squads/{squad_id}/approve")
+async def approve_squad(squad_id: str, body: SquadApprovalBody, request: Request) -> dict[str, Any]:
+    throttle(request, "mutate")
+    try:
+        # Consume any external recovery before accepting the approval.
+        server.capture_events()
+        server.collaboration_maintenance()
+        command = server.squad_decisions.approve(squad_id, body.decision_id, body.version, body.approved, body.actor)
+        if command:
+            server.engine, command = server.squad_decisions.execute(command["id"], server.engine, server.run_id)
+            server.paused = False
+            server.speed = 1
+            await server.after_ticks()
+        return server.squads.detail(squad_id)
+    except KeyError:
+        raise HTTPException(404, "unknown squad or command")
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
+@app.post("/api/v1/squad-commands/{command_id}/execute")
+async def execute_squad_command(command_id: str, request: Request) -> dict[str, Any]:
+    throttle(request, "mutate")
+    try:
+        server.capture_events()
+        server.collaboration_maintenance()
+        server.engine, command = server.squad_decisions.execute(command_id, server.engine, server.run_id)
+        await server.after_ticks()
+        return command
+    except KeyError:
+        raise HTTPException(404, "unknown command")
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
+@app.post("/api/v1/squads/{squad_id}/reinvestigate")
+async def reinvestigate_squad(squad_id: str, request: Request) -> dict[str, Any]:
+    throttle(request, "mutate")
+    try:
+        server.squad_decisions.reinvestigate(squad_id)
+    except KeyError:
+        raise HTTPException(404, "unknown squad")
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    return server.squads.detail(squad_id)
 
 
 @app.post("/api/v1/scenarios/r07/fail")

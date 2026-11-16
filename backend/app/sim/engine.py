@@ -212,14 +212,14 @@ class SimEngine:
                 if r["path"] and any(x0 <= c[0] < x1 and z0 <= c[1] < z1 for c in r["path"][r["path_index"]:]):
                     self._set_fsm(r, "OBSTACLE_DETECTED")
 
-    def clear_injection(self, kind: str, target_id: str) -> None:
+    def clear_injection(self, kind: str, target_id: str, *, command_id: str | None = None) -> None:
         """解除注入：機器人恢復上線、輸送帶恢復、攝影機上線、人員離開、交通擁塞解除"""
         S = self.state
         if kind == "ROBOT_FAILURE":
             r = S["robots"].get(target_id)
             if r and r["fsm"] == "OFFLINE":
                 self._set_fsm(r, "IDLE"); self.rt[r["id"]].phase = None; self.rt[r["id"]].target = None
-                self._resolve_alert(f"off-{r['id']}"); self.emit("ROBOT_ONLINE", "USER", "INFO", f"{r['id']} back online", robot_id=r["id"])
+                self._resolve_alert(f"off-{r['id']}"); self.emit("ROBOT_ONLINE", "USER", "INFO", f"{r['id']} back online", robot_id=r["id"], payload={"command_id": command_id} if command_id else None)
         elif kind == "CONVEYOR_FAILURE":
             c = S["conveyors"].get(target_id); lc = next((x for x in self.layout["conveyors"] if x["id"] == target_id), None)
             if c and lc:

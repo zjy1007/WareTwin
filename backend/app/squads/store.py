@@ -44,6 +44,12 @@ class SquadStore:
     def activate_run(self, run_id: str) -> None:
         now = time.time()
         with self.conn:
+            for command in self._rows("SELECT * FROM squad_commands WHERE run_id<>? AND status IN ('PENDING','APPLIED')", (run_id,)):
+                receipt = json.loads(command["receipt"]) if command["receipt"] else None
+                confirmed = receipt and self.conn.execute("SELECT 1 FROM squad_source_events WHERE run_id=? AND event_id=?",
+                                                          (command["run_id"], receipt["event_id"])).fetchone()
+                if not confirmed:
+                    self.conn.execute("UPDATE squad_commands SET status='UNCERTAIN' WHERE id=?", (command["id"],))
             for squad in self._rows("SELECT * FROM squads WHERE run_id<>? AND status NOT IN ('CANCELLED','RESOLVED')", (run_id,)):
                 reason = "运行已重置或服务重启；旧引擎不可恢复"
                 self._cancel_tasks(squad["id"], now, reason)
@@ -72,6 +78,12 @@ class SquadStore:
                                               (run_id, robot_id, previous["cycle"]))[0]
                         self.conn.execute("UPDATE squad_incidents SET recovery=? WHERE id=?", (json.dumps(event), incident["id"]))
                         squad = self._rows("SELECT * FROM squads WHERE incident_id=?", (incident["id"],))[0]
+                        command_id = (event.get("payload") or {}).get("command_id")
+                        commanded = self._rows("SELECT * FROM squad_commands WHERE id=? AND squad_id=? AND run_id=? AND cycle=? AND status='APPLIED'",
+                                               (command_id, squad["id"], run_id, previous["cycle"]))
+                        if commanded and json.loads(commanded[0]["receipt"])["event_id"] == event["id"]:
+                            self._event(run_id, squad["id"], "COMMAND_RECOVERY_OBSERVED", {"event_id": event["id"], "tick": event["tick"]}, "观察到已批准命令对应的设备上线事件", now)
+                            continue
                         if squad["status"] not in ("CANCELLED", "RESOLVED"):
                             reason = "外部恢复：故障已由小队之外解除，未执行小队恢复命令"
                             self._cancel_tasks(squad["id"], now, reason)
@@ -206,6 +218,13 @@ class SquadStore:
             task["attempts"] = self._rows("SELECT * FROM squad_attempts WHERE task_id=? ORDER BY number", (task["id"],))
             for attempt in task["attempts"]:
                 attempt["result"] = json.loads(attempt["result"]) if attempt["result"] else None
+        squad["decisions"] = self._rows("SELECT * FROM squad_decisions WHERE squad_id=? ORDER BY version", (squad_id,))
+        for decision in squad["decisions"]:
+            decision["basis"] = json.loads(decision["basis"])
+        squad["approvals"] = self._rows("SELECT a.* FROM squad_approvals a JOIN squad_decisions d ON d.id=a.decision_id WHERE d.squad_id=? ORDER BY a.created_at", (squad_id,))
+        squad["commands"] = self._rows("SELECT * FROM squad_commands WHERE squad_id=? ORDER BY created_at", (squad_id,))
+        for command in squad["commands"]:
+            command["receipt"] = json.loads(command["receipt"]) if command["receipt"] else None
         squad["tasks"] = tasks
         squad["investigation_complete"] = len(tasks) == 2 and all(t["status"] == "COMPLETED" for t in tasks)
         squad["comments"] = self._rows("SELECT * FROM squad_comments WHERE squad_id=? ORDER BY event_sequence", (squad_id,))
