@@ -36,6 +36,20 @@ python -m pytest -q          # 32 tests：PRNG 與 JS 逐 bit 一致、A*、20 �
 
 ## API
 
+### R07 Squad（M1 / M2）
+
+前端 **Scenarios → R07 Squad 验证场景** 可确认重置到 seed=42，准备空载 R07、注入故障并自动暂停。后端自动建立持久化小队，两个确定性调查处理器在暂停时仍通过墙钟工作，不需要 LLM。当前实现到调查完成；Leader 提案、人工审批与自动恢复仍待 M3/M4，不能将调查完成视为故障已恢复。
+
+- `POST /api/v1/scenarios/r07/start`：`{"confirm_reset":true}`，重置并准备。
+- `POST /api/v1/scenarios/r07/fail`：`{"run_id":"准备返回的运行 ID"}`，只注入一次；`GET /api/v1/scenarios/r07` 读取证据。
+- `GET /api/v1/squads?run_id=...`、`GET /api/v1/squads/{id}`：小队、任务、尝试与结构化证据，省略 run_id 则查询历史。
+- `POST /api/v1/squad-tasks/{id}/retry`：重试当前运行中失败的调查，保留历史。
+- `GET /api/v1/squad-events?after_sequence=0`：持久化业务事件重放；独立 `/ws/squads` 留待 M5。
+
+使用单个后端进程；仿真引擎不跨进程恢复。RESET/重启会取消旧运行中未完成的小队，历史保留。完整实施记录见根目录 `R07_SQUAD_IMPLEMENTATION.md`。专项检查：`python -m pytest tests/test_squad_scenario.py tests/test_squads.py -q`。
+
+### 原有仿真接口
+
 | 路徑 | 說明 |
 |---|---|
 | `WS /ws` | 連線後先收 `FULL`，之後每 tick `PATCH`，每 30 tick 兩層 `HEATMAP`（TRAFFIC 短期 / CONGESTION 長期）。接受 `SIM_CONTROL` `INJECT` `CLEAR_INJECTION` `CREATE_TASK` `ACK_ALERT` `RESYNC` `COPILOT_ASK`（回 `COPILOT_REPLY`）；`WHATIF_RUN`（回 `WHATIF_RESULT`；同時只跑一個，每 IP 4 次/分） |
