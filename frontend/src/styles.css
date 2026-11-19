@@ -587,3 +587,9 @@ table.dt.full td { white-space: normal; }
 .messenger-layout .chat-heading > div { display: flex; justify-content: flex-end; }
 .squad-workspace:has(.incident-chat-active) .workspace-content { overflow: hidden; }
 .squad-workspace:has(.incident-chat-active) .squad-technical { display: none; }
+
+.robot-chat-bubble { display: block; width: 210px; padding: 10px 12px; text-align: left; background: var(--panel); border: 1px solid var(--accent); border-radius: 8px; color: var(--text); box-shadow: 0 5px 18px color-mix(in srgb, var(--bg) 70%, transparent); }
+.robot-chat-bubble strong { display: flex; justify-content: space-between; color: var(--accent); font-size: 11px; margin-bottom: 5px; }
+.robot-chat-bubble > span { font-size: 11px; line-height: 1.6; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.robot-chat-bubble.fault { border-color: var(--red); }
+.robot-chat-bubble.fault strong { color: var(--red); }

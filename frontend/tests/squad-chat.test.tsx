@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { mergeMessages, useCollaboration, type ChatMessage } from '../src/state/collaboration';
+import { visibleBubbles } from '../src/components/scene/RobotBubble';
 vi.mock('../src/services/squads', () => ({ squadRequest: vi.fn() }));
 vi.mock('../src/simulation/runner', () => ({ simControl: { play: vi.fn() } }));
 import { SquadChat } from '../src/components/panels/SquadChat';
@@ -35,6 +36,12 @@ describe('collaboration message delivery', () => {
     useCollaboration.getState().ingest([m], m.created_at - 1);
     useCollaboration.getState().ingest([m], m.created_at - 1);
     expect(useCollaboration.getState().bubbles.map((b) => b.id)).toEqual(['m99']);
+  });
+  it('shows one bubble per robot and prioritizes the selected robot and squad', () => {
+    const bubbles = visibleBubbles([message(1), message(2), message(3, 'R02'), message(4, 'R03'), message(5, 'R04'), message(6, 'R05', 's2')], 's2', 'R07');
+    expect(bubbles).toHaveLength(3);
+    expect(bubbles.map((m) => m.robot_id)).toEqual(['R07', 'R05', 'R04']);
+    expect(bubbles[0].id).toBe('m2');
   });
   it('keeps the completing robot visible after the live task is pruned', () => {
     const original = { id: 'T1', status: 'TRANSFERRED', source: 'A', destination: 'B', assigned_robot: 'R07' };

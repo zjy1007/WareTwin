@@ -3,6 +3,7 @@ import { useFrame } from "@react-three/fiber";
 import { Html, Line } from "@react-three/drei";
 import * as THREE from "three";
 import { STATUS_COLOR, useStore } from "../../state/store";
+import { RobotBubble } from "./RobotBubble";
 import { FLOOR_ELEV } from "./Mezzanine";
 import type { RobotState } from "../../schema/twin_state";
 
@@ -105,6 +106,7 @@ export function RobotMesh({ r, selected, onSelect, showLabel, lite, smooth = tru
       {!lite && !selected && r.perception?.state === "STOPPED" && (
         <mesh position={[0, 0.03, 0]} rotation-x={-Math.PI / 2}><ringGeometry args={[0.95, 1.12, 24, 1, -Math.PI / 6, Math.PI / 3]} /><meshBasicMaterial color="#ef4444" transparent opacity={0.9} side={THREE.DoubleSide} /></mesh>
       )}
+      {!lite && <RobotBubble robotId={r.id} />}
       {/* 地面光環 */}
       <mesh ref={ringRef} position={[0, 0.02, 0]} rotation-x={-Math.PI / 2}>
         <ringGeometry args={[0.58, 0.74, 40]} />
