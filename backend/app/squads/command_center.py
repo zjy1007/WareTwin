@@ -4,6 +4,7 @@ import re
 import time
 import threading
 from .store import identifier
+from .decision_detail import project
 
 PENDING = ('PENDING_EVALUATION', 'PENDING_APPROVAL', 'DEFERRED')
 
@@ -93,7 +94,7 @@ class CommandCenter:
             task=self.server.engine.state['tasks'].get(captured['id']) if captured else None
             return d['status'] not in ('BLOCKED','RESOLVED','CANCELLED') and (d['status'] in ('INVESTIGATING','EXECUTING','VERIFYING') or bool(task and task['status'] in ('ASSIGNED','IN_PROGRESS')))
         squads=[dict(executing=is_executing(d),id=d['id'],robot_id=d['incident']['robot_id'],status=d['status'],reason=d['reason'],fault_event_id=d['incident']['source_event_id'],fault_tick=d['incident']['fault_tick'],latest=d['comments'][-1]['text'] if d['comments'] else '等待调查',verification=d['verification']) for d in details]
-        return dict(run_id=self.server.run_id,tick=self.server.engine.state['sim']['tick'],updated_at=time.time(),metrics={'intervention':sum(d['status']=='BLOCKED' for d in live),'decisions':sum(d['status'] in PENDING for d in decisions),'executing':sum(is_executing(d) for d in live),'completed':sum(d['status']=='RESOLVED' for d in details)},squads=squads,fault_events=[dict(id=d['incident']['source_event_id'],robot_id=d['incident']['robot_id'],tick=d['incident']['fault_tick'],squad_id=d['id']) for d in details],decisions=decisions,commands=self.rows('leader_commands',self.server.run_id),coordination_tasks=self.rows('leader_coordination_tasks',self.server.run_id),agent_runs=[dict(id=r[0],task_id=r[1],status=r[2],**json.loads(r[3])) for r in self.conn.execute('SELECT id,task_id,status,body FROM leader_agent_runs WHERE run_id=?',(self.server.run_id,))])
+        return dict(run_id=self.server.run_id,tick=self.server.engine.state['sim']['tick'],updated_at=time.time(),metrics={'intervention':sum(d['status']=='BLOCKED' for d in live),'decisions':sum(d['status'] in PENDING for d in decisions),'executing':sum(is_executing(d) for d in live),'completed':sum(d['status']=='RESOLVED' for d in details)},squads=squads,fault_events=[dict(id=d['incident']['source_event_id'],robot_id=d['incident']['robot_id'],tick=d['incident']['fault_tick'],squad_id=d['id']) for d in details],decisions=[project(self,d) for d in decisions],commands=self.rows('leader_commands',self.server.run_id),coordination_tasks=self.rows('leader_coordination_tasks',self.server.run_id),agent_runs=[dict(id=r[0],task_id=r[1],status=r[2],**json.loads(r[3])) for r in self.conn.execute('SELECT id,task_id,status,body FROM leader_agent_runs WHERE run_id=?',(self.server.run_id,))])
 
     def act(self,did,body):
         self.sync()
@@ -102,19 +103,19 @@ class CommandCenter:
         if any(h.get('client_id')==body['client_id'] for h in d['history']): return d
         if d['version']!=body['version'] or (d['status'] not in PENDING and not (body['action']=='ANALYZE' and d['status'] in ('REJECTED','EXECUTION_FAILED','BLOCKED'))): raise ValueError('决策已变化，请刷新后重试')
         action=body['action']; s=self.server
+        if action=='REJECT' and not body.get('reason','').strip(): raise ValueError('驳回必须填写原因')
+        if action=='ANALYZE' and not body.get('question','').strip(): raise ValueError('请输入补充分析问题')
         sid=d['squad_ids'][0]
         result=None
         if action=='APPROVE':
             if d['kind']=='REPAIR':
                 t=d['target']; command=s.squad_decisions.approve(sid,t['id'],t['version'],True,'local-operator')
-                if command:
-                    s.engine,result=s.squad_decisions.execute(command['id'],s.engine,s.run_id)
-                status='PENDING_VERIFICATION'
+                result=command
+                status='APPROVED'
             elif d['kind']=='DISPATCH':
                 t=d['target']; candidate=s.squad_chat.candidates(sid,s.engine)
                 if candidate['reason'] or not any(c['robot_id']==t['robot_id'] for c in candidate['candidates']): raise ValueError('指定机器人或任务已不可用，请重新分析')
-                s.engine,result=s.squad_chat.confirm(sid,t['id'],t['version'],s.engine)
-                status='EXECUTING'
+                status='APPROVED'
             else:
                 # Approval dispatches analysis requests, never equipment instructions.
                 result=self.coordinate(d['squad_ids'],d['title'],body['client_id'])
@@ -134,6 +135,35 @@ class CommandCenter:
             d['history'].append(dict(at=time.time(),actor='local-operator',action=action,client_id=body['client_id'],result=result,reason=body.get('reason'),question=body.get('question'),version=d['version']))
             self.save(d)
         return d
+
+    def execute(self, did, body):
+        self.sync()
+        d=next((x for x in self.rows('leader_decisions',self.server.run_id) if x['id']==did),None)
+        if not d: raise ValueError('决策不属于当前运行')
+        if any(h.get('client_id')==body['client_id'] for h in d['history']): return project(self,d)
+        if d['version']!=body['version'] or d['status']!='APPROVED': raise ValueError('仅可执行当前已批准版本')
+        s=self.server; t=d['target']; sid=d['squad_ids'][0]
+        try:
+            if d['kind']=='REPAIR':
+                commands=s.squads.detail(sid)['commands']
+                command=next(c for c in commands if c['status']=='PENDING')
+                s.engine,result=s.squad_decisions.execute(command['id'],s.engine,s.run_id)
+                status='PENDING_VERIFICATION'
+            elif d['kind']=='DISPATCH':
+                s.engine,result=s.squad_chat.confirm(sid,t['id'],t['version'],s.engine)
+                status='EXECUTING'
+            else: raise ValueError('该事项不支持设备或任务执行')
+        except (ValueError, StopIteration) as e:
+            with self.conn:
+                d.update(status='EXECUTION_FAILED',version=d['version']+1)
+                d['history'].append(dict(at=time.time(),actor='RULE_ENGINE',action='EXECUTION_FAILED',reason=str(e) or '源命令不可用',client_id=body['client_id'],version=d['version']))
+                self.save(d)
+            raise ValueError(str(e) or '源命令不可用')
+        with self.conn:
+            d.update(status=status,version=d['version']+1)
+            d['history'].append(dict(at=time.time(),actor='SIMULATION_ENGINE',action='EXECUTE',result=result,client_id=body['client_id'],version=d['version']))
+            self.save(d)
+        return project(self,d)
 
     def coordinate(self,ids,question,key):
         s=self.server

@@ -1,22 +1,8 @@
-export type Decision = {
- id:string;run_id:string;kind:string;title:string;description:string;recommendation:string;status:string;priority:string;squad_ids:string[];version:number;planVersion?:number;created_at:number;evidence:unknown;
- history:Array<{at:number;actor:string;action:string;result?:unknown}>;
- riskLevel?:string;approvalMode?:string;approvalStatus?:string;safetyCheckStatus?:string;executionStatus?:string;verificationStatus?:string;physicalVerificationStatus?:string;
- proposal?:{title:string;description:string;expected_effect:string;key_risk:string;reason:string;environment:string;scope:Array<{squad_id:string;robot_id:string;fault_event_id:string}>};
- evidence_items?:Array<{id:string;source:string;summary:string;validity:string;collected_tick?:number;collected_at?:number;measurements?:Array<{name:string;value:number;unit:string}>;data:unknown;event_id:string}>;
- safety_checks?:Array<{name:string;status:string}>;
- related_squads?:Array<{id:string;name:string;robot_id:string;status:string;fault_event_id:string}>;
- execution?:{commands:unknown[];verification:unknown[];executor:string;next_step:string};
- timeline?:Array<{at:number;actor:string;action:string;label:string;version?:number;reason?:string;question?:string;result?:unknown}>;
- completed_at?:number;observed_tick?:number;
-};
-export type DecisionAction = (action:string, body?:{reason?:string;question?:string;version?:number;client_id?:string})=>Promise<void>;
-
 import { useEffect, useRef, useState } from 'react';
 import { useCollaboration } from '../../state/collaboration';
 import { squadRequest } from '../../services/squads';
 
-
+import { DecisionDetail, type Decision, type DecisionAction } from './DecisionDetail';
 type Squad = {executing:boolean;id:string;robot_id:string;status:string;reason:string|null;latest:string;fault_event_id:string;fault_tick:number};
 type Command = {id:string;question:string;status:string;intent:string;squad_ids:string[];analysis?:string[];decision_ids?:string[];error?:string;coordination_task?:{status:string;summary:string};agent_run_id:string};
 type Snapshot = {run_id:string;tick:number;updated_at:number;metrics:{intervention:number;decisions:number;executing:number;completed:number};squads:Squad[];decisions:Decision[];commands:Command[]};
@@ -44,7 +30,7 @@ export function LeaderCommandCenter({online,runId,stale,onSquad,onRobot}:{online
   const current=data?.decisions.find(d=>d.id===decision);
   async function act(action:string, body: Parameters<DecisionAction>[1] = {}) {
     if(!ready||!current||busy)return;setBusy(true);setActionError('');
-    try{await squadRequest(`command-center/decisions/${current.id}`,{...body,action,version:body.version??current.version,client_id:body.client_id??crypto.randomUUID()});await refresh();} 
+    try{await squadRequest(`command-center/decisions/${current.id}${action==='EXECUTE'?'/execute':''}`,{...body,action,version:body.version??current.version,client_id:body.client_id??crypto.randomUUID()});await refresh();} 
     catch(e){setActionError((e as Error).message);throw e;}finally{setBusy(false);}
   }
   async function send() {
@@ -77,7 +63,3 @@ function GlobalSituation({metrics,filter,onFilter}:{metrics?:Snapshot['metrics']
 function DecisionQueue({decisions,onSelect}:{decisions:Decision[];onSelect:(id:string)=>void}) {return decisions.length?<div>{decisions.map(d=><button className="command-decision" key={d.id} onClick={()=>onSelect(d.id)}><header><strong>{d.title}</strong><span className={`command-tag priority-${d.priority}`}>{({HIGH:'高',MEDIUM:'中',LOW:'低'} as Record<string,string>)[d.priority]}优先级</span></header><p>{d.description}</p><footer><span>关联 {d.squad_ids.length} 个 Squad · {labels[d.status]}</span><span>查看决策 ›</span></footer></button>)}</div>:<p className="command-empty">当前筛选下暂无决策事项。</p>;}
 function SquadStatusList({squads,onSquad}:{squads:Squad[];onSquad:(id:string)=>void}) {return <div>{squads.length?squads.map(s=><button key={s.id} className="command-squad-row" onClick={()=>onSquad(s.id)}><span className="command-robot">♙</span><div><strong>{s.robot_id} 故障协作</strong><p>{s.status==='RESOLVED'?'本次处置已完成；设备健康需独立确认':s.reason??s.latest}</p></div><span>{labels[s.status]??s.status} ›</span></button>):<p className="command-empty">暂无对应小队。</p>}</div>;}
 function LeaderCommandResult({command:c,onSquad,onDecision}:{command:Command;onSquad:(id:string)=>void;onDecision:(id:string)=>void}) {return <article className="command-result"><header><strong>{c.question}</strong><small>{labels[c.status]??c.status}</small></header>{c.analysis?.map((a,i)=><p key={i}>{a}</p>)}{c.error&&<p role="alert">{c.error}</p>}{c.coordination_task&&<p>协调分析任务：{c.coordination_task.status} · {c.coordination_task.summary}</p>}<div>{c.squad_ids.map(id=><button key={id} className="chip" onClick={()=>onSquad(id)}>Squad {id.slice(0,9)} ↗</button>)}{c.decision_ids?.map(id=><button className="chip" key={id} onClick={()=>onDecision(id)}>查看决策</button>)}</div><small>任务 {c.id.slice(0,12)} · AgentRun {c.agent_run_id.slice(0,12)}</small></article>;}
-
-function DecisionDetail({decision:d,ready,busy,onAction,onClose,onSquad,onRobot}:{decision:Decision;ready:boolean;busy:boolean;onAction:DecisionAction;onClose:()=>void;onSquad:(id:string)=>void;onRobot:(id:string)=>void;error?:string}) {
- return <section className="command-detail" role="dialog" aria-label="决策详情"><header><h2>{d.title}</h2><button className="btn" onClick={onClose}>关闭</button></header><p>{labels[d.status]} · v{d.version}</p><h3>事件背景与分析</h3><p>{d.description}</p><h3>推荐方案</h3><p>{d.recommendation}</p><details><summary>证据依据</summary><pre>{JSON.stringify(d.evidence,null,2)}</pre></details><h3>关联 Squad</h3>{d.squad_ids.map(id=><button className="chip" key={id} onClick={()=>onSquad(id)}>{id.slice(0,12)} ↗</button>)}<button className="btn" onClick={()=>{const rid=/R\d+/.exec(d.title)?.[0];if(rid)onRobot(rid);}}>定位设备</button><div className="command-actions">{[['APPROVE','批准并执行'],['REJECT','驳回'],['DEFER','暂缓'],['ANALYZE','补充分析']].map(([action,label])=><button className="btn" key={action} disabled={!ready||busy||!pending.includes(d.status)} onClick={()=>void onAction(action).catch(()=>{})}>{label}</button>)}</div><details><summary>决策历史与执行结果</summary><pre>{JSON.stringify(d.history,null,2)}</pre></details></section>;
-}

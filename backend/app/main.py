@@ -921,3 +921,18 @@ async def command_center_decision(decision_id: str, body: LeaderDecisionAction, 
 async def command_center_command(body: LeaderCommandBody, request: Request):
     throttle(request,'ai')
     return chat_call(lambda: server.command_center.submit(body.model_dump()))
+
+
+class LeaderExecutionBody(BaseModel):
+    version: int = Field(ge=1)
+    client_id: str = Field(min_length=1,max_length=100)
+
+
+@app.post('/api/v1/command-center/decisions/{decision_id}/execute')
+async def execute_leader_decision(decision_id: str, body: LeaderExecutionBody, request: Request):
+    throttle(request,'mutate')
+    server.capture_events()
+    server.collaboration_maintenance()
+    result=chat_call(lambda: server.command_center.execute(decision_id,body.model_dump()))
+    await server.after_ticks()
+    return result
