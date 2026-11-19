@@ -16,14 +16,14 @@ import os
 import time
 import uuid
 from contextlib import asynccontextmanager
-from copy import deepcopy
 from collections import deque
-from typing import Any, Callable
+from copy import deepcopy
+from typing import Any, Callable, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 try:
     from dotenv import load_dotenv
@@ -41,6 +41,7 @@ from .sim.whatif import run_whatif, WhatIfBusy
 from .sim.navgrid import load_layout
 from .sim import squad_scenario
 from .squads.store import SquadStore
+from .squads.chat import SquadChat
 from .squads.agents import InvestigationWorker
 from .squads.decisions import DecisionService
 from .squads.verifier import Verifier
@@ -58,14 +59,20 @@ inject_adapter: TypeAdapter[Any] = TypeAdapter(ScenarioInjection)
 class TwinServer:
     """持有引擎、模擬迴圈、連線與 diff 狀態。"""
 
-    def __init__(self, seed: int = 42, db_path: str = "twin.db") -> None:
+    def __init__(self, seed: int = 42, db_path: str = "twin.db", dispatch_policy: str | None = None) -> None:
         self.layout = load_layout()
         self.seed = seed
+        self.dispatch_policy = dispatch_policy or os.environ.get("TWIN_DISPATCH_POLICY", "SQUAD_CONFIRM")
+        if self.dispatch_policy not in ("AUTO", "SQUAD_CONFIRM"):
+            raise ValueError("TWIN_DISPATCH_POLICY must be AUTO or SQUAD_CONFIRM")
         self.engine = SimEngine(self.layout, seed=seed)
         self.run_id = uuid.uuid4().hex[:8]
+        self.engine.confirm_dispatch = self.dispatch_policy == "SQUAD_CONFIRM"
         self.db = TwinDB(db_path)
         self.squads = SquadStore(self.db.conn)
         self.squads.activate_run(self.run_id)
+        self.squad_chat = SquadChat(self.squads)
+        self.squad_chat.activate_run(self.run_id)
         self.squad_worker = InvestigationWorker(self.squads)
         self.squad_decisions = DecisionService(self.squads)
         self.squad_verifier = Verifier(self.squads)
@@ -163,10 +170,13 @@ class TwinServer:
             while self._pending_events:
                 run_id, events = self._pending_events[0]
                 self.squads.consume(run_id, events)
+                self.squad_chat.consume(run_id, events)
                 self.db.insert_events(run_id, events)
                 self._pending_events.popleft()
             self.squad_worker.poll(self.run_id, self.engine.state)
             self.squad_decisions.propose(self.engine.state)
+            self.squad_chat.project_comments()
+            self.squad_chat.recommend(self.engine)
             self.squad_verifier.observe(self.engine.state)
         except Exception as e:
             self.loop_errors += 1
@@ -198,6 +208,8 @@ class TwinServer:
             d = {k: v for k, v in cur.items() if prev.get(k) != v}
             if d:
                 out[rid] = d
+            # Nested fields (notably load) are mutated in place by the engine.
+            # Retain values, not aliases, or pickup/drop-off disappear from PATCH.
             prev_sent[rid] = deepcopy(cur)
         return out
 
@@ -358,6 +370,8 @@ class TwinServer:
     def install_engine(self, engine: SimEngine, run_id: str) -> None:
         # Preserve the outgoing run's events even if SQLite is temporarily down.
         self.squads.activate_run(run_id)
+        self.squad_chat.activate_run(run_id)
+        engine.confirm_dispatch = self.dispatch_policy == "SQUAD_CONFIRM"
         self.capture_events()
         self.engine = engine
         self.run_id = run_id
@@ -493,7 +507,7 @@ def health_payload() -> dict[str, Any]:
         db_ok = False
     ok = task_alive and not stalled
     return {"ok": ok, "run_id": server.run_id, "tick": S["sim"]["tick"], "speed": server.speed, "paused": server.paused,
-            "pending_event_batches": len(server._pending_events),
+            "pending_event_batches": len(server._pending_events), "dispatch_policy": server.dispatch_policy,
             "clients": len(server.clients), "tick_rate": round(server.tick_rate_actual, 1), "robots": len(S["robots"]),
             "sim_task_alive": task_alive, "stalled": stalled, "db_ok": db_ok, "loop_errors": server.loop_errors, "last_error": server.last_error}
 
@@ -646,6 +660,63 @@ async def retry_squad_task(task_id: str, request: Request) -> dict[str, Any]:
 @app.get("/api/v1/squad-events")
 async def get_squad_events(after_sequence: int = Query(0, ge=0), limit: int = Query(200, ge=1, le=2000)) -> list[dict[str, Any]]:
     return server.squads.events(after_sequence, limit)
+
+
+class SquadMessageBody(BaseModel):
+    client_message_id: str = Field(min_length=1, max_length=100)
+    kind: Literal['TEXT', 'QUERY', 'REVIEW'] = 'TEXT'
+    text: str = Field(default='', max_length=2000)
+    target_robot_id: str | None = None
+    action: Literal['QUERY_STATUS', 'QUERY_TASK'] | None = None
+
+
+class DispatchProposalBody(BaseModel):
+    client_message_id: str = Field(min_length=1, max_length=100)
+    target_robot_id: str | None = None
+
+
+class DispatchConfirmationBody(BaseModel):
+    version: int = Field(ge=1)
+
+
+def chat_call(fn):
+    try:
+        return fn()
+    except KeyError:
+        raise HTTPException(404, '小队或对象不存在')
+    except ValueError as error:
+        raise HTTPException(409, str(error))
+
+
+@app.get('/api/v1/squads/{squad_id}/messages')
+async def squad_messages(squad_id: str, before_sequence: int = Query(0, ge=0), after_sequence: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100)):
+    return chat_call(lambda: server.squad_chat.messages(squad_id, before_sequence, after_sequence, limit))
+
+
+@app.post('/api/v1/squads/{squad_id}/messages')
+async def post_squad_message(squad_id: str, body: SquadMessageBody, request: Request):
+    throttle(request, 'mutate')
+    return chat_call(lambda: server.squad_chat.post(squad_id, server.engine.state, body.model_dump()))
+
+
+@app.get('/api/v1/squads/{squad_id}/dispatch-candidates')
+async def dispatch_candidates(squad_id: str):
+    return chat_call(lambda: server.squad_chat.candidates(squad_id, server.engine))
+
+
+@app.post('/api/v1/squads/{squad_id}/dispatch-proposals')
+async def dispatch_proposal(squad_id: str, body: DispatchProposalBody, request: Request):
+    throttle(request, 'mutate')
+    return chat_call(lambda: server.squad_chat.propose(squad_id, server.engine, body.target_robot_id, body.client_message_id))
+
+
+@app.post('/api/v1/squads/{squad_id}/dispatch-proposals/{proposal_id}/confirm')
+async def dispatch_confirm(squad_id: str, proposal_id: str, body: DispatchConfirmationBody, request: Request):
+    throttle(request, 'mutate')
+    # No await between validating, committing the receipt, and installing the clone.
+    server.engine, command = chat_call(lambda: server.squad_chat.confirm(squad_id, proposal_id, body.version, server.engine))
+    await server.after_ticks()
+    return command
 
 
 class SquadApprovalBody(BaseModel):

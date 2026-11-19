@@ -219,6 +219,9 @@ export interface TaskState {
   eta_s: number | null;
   /** 任務本身需要的「貨量」，對應 RobotState.load */
   load_units: number;
+  dispatch_policy?: "AUTO" | "SQUAD_CONFIRM";
+  dispatch_hold?: boolean;
+  dispatch_hold_reason?: string | null;
 }
 
 // ─────────────────────────────────────────────────────────────

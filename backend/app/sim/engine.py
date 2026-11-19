@@ -93,8 +93,9 @@ class RobotRt:
 
 
 class SimEngine:
-    def __init__(self, layout: dict[str, Any], seed: int = 42, initial_state: Optional[dict[str, Any]] = None) -> None:
+    def __init__(self, layout: dict[str, Any], seed: int = 42, initial_state: Optional[dict[str, Any]] = None, confirm_dispatch: bool = False) -> None:
         self.layout = layout
+        self.confirm_dispatch = confirm_dispatch
         self.grid: NavGrid = build_nav_grid(layout, 1)
         self.grids: dict[int, NavGrid] = {1: self.grid}
         for f in layout.get("floors", []):
@@ -315,71 +316,83 @@ class SimEngine:
         else:
             self.create_task("TRANSPORT", pr, pick(packs)["id"], pick(outbound)["id"])
 
-    def _assign_tasks(self) -> None:
+    DISPATCH_WEIGHTS = {"distance": 0.35, "battery": 0.25, "workload": 0.15, "congestion": 0.15, "health": 0.10}
+
+    def rank_candidates(self, task: dict, idle: list[dict] | None = None) -> tuple[list[dict], dict]:
         S = self.state
-        prio_rank = {"CRITICAL": 0, "HIGH": 1, "NORMAL": 2, "LOW": 3}
-        waiting = sorted((t for t in S["tasks"].values() if t["status"] == "WAITING"), key=lambda t: (prio_rank[t["priority"]], t["created_tick"]))
-        if not waiting:
-            return
-        idle = [r for r in S["robots"].values() if r["fsm"] == "IDLE" and r["status"] not in ("OFFLINE", "ERROR") and r["battery"] > TH["BATTERY_WARNING"]]
-        weights = {"distance": 0.35, "battery": 0.25, "workload": 0.15, "congestion": 0.15, "health": 0.10}
-        for task in waiting:
-            if not idle:
-                return
-            src = self.loc.get(task["source"])
-            if not src:
-                task["status"] = "FAILED"; continue
-            src_floor = src.get("floor", 1)
-            lift_pick: dict[str, str] = {}   # 每台候選當下算出的最佳電梯（round-6 P2：稽核與實際路線綁定）
-            cands = []
-            for r in idle:
-                # 跨樓層：地面距離 + 固定懲罰 + 「實際電梯狀態」的預估等待（排隊長度/忙碌/所在樓層），換算成等效距離
-                flat = math.hypot(r["position"][0] - src["access_point"][0], r["position"][2] - src["access_point"][1])
-                d = flat; lift_info = None
-                if r["floor"] != src_floor:
-                    ranked = sorted(({"l": l, "cost": self.lift_cost(r, l)} for l in self.layout["lifts"]), key=lambda x: (x["cost"], x["l"]["id"]))
-                    best_l = ranked[0] if ranked else None
-                    if best_l and best_l["cost"] < math.inf:
-                        approach = math.hypot(r["position"][0] - (best_l["l"]["cell"][0] - 1.5), r["position"][2] - (best_l["l"]["cell"][1] + 0.5)) / (SIM["MAX_SPEED"] * 0.8)
-                        wait_s = jsround((best_l["cost"] - approach) * 10) / 10
-                        lift_info = {"id": best_l["l"]["id"], "waitS": wait_s}
-                        lift_pick[r["id"]] = best_l["l"]["id"]
-                    else:
-                        lift_info = {"id": "—", "waitS": 60}
-                    d = flat + SIM["LIFT_XFLOOR_PENALTY_M"] + lift_info["waitS"] * SIM["MAX_SPEED"] * 0.8
-                zone = S["zones"].get(r["zone"]) if r["zone"] else None
-                cong = zone["congestion"] if zone else 0
-                tc = r["stats"]["tasks_completed"]
-                workload = "HIGH" if tc > 8 else "MEDIUM" if tc > 4 else "LOW"
-                score = (weights["distance"] * (1 - min(1, d / 120)) + weights["battery"] * (r["battery"] / 100)
-                         + weights["workload"] * (1 if workload == "LOW" else 0.6 if workload == "MEDIUM" else 0.2)
-                         + weights["congestion"] * (1 - cong) + weights["health"] * (r["health"] / 100))
-                if lift_info:
-                    reasons = [f"{js_to_fixed0(flat)}m ground", f"+{SIM['LIFT_XFLOOR_PENALTY_M']}m cross-floor via {lift_info['id']}",
-                               f"est. lift wait {lift_info['waitS']:g}s", f"{js_to_fixed0(r['battery'])}% battery"]
+        src = self.loc[task["source"]]
+        weights = self.DISPATCH_WEIGHTS
+        if idle is None:
+            idle = [r for r in S["robots"].values() if r["fsm"] == "IDLE" and r["status"] not in ("OFFLINE", "ERROR") and r["battery"] > TH["BATTERY_WARNING"]]
+        if not idle:
+            return [], {}
+        src_floor = src.get("floor", 1)
+        lift_pick: dict[str, str] = {}   # 每台候選當下算出的最佳電梯（round-6 P2：稽核與實際路線綁定）
+        cands = []
+        for r in idle:
+            # 跨樓層：地面距離 + 固定懲罰 + 「實際電梯狀態」的預估等待（排隊長度/忙碌/所在樓層），換算成等效距離
+            flat = math.hypot(r["position"][0] - src["access_point"][0], r["position"][2] - src["access_point"][1])
+            d = flat; lift_info = None
+            if r["floor"] != src_floor:
+                ranked = sorted(({"l": l, "cost": self.lift_cost(r, l)} for l in self.layout["lifts"]), key=lambda x: (x["cost"], x["l"]["id"]))
+                best_l = ranked[0] if ranked else None
+                if best_l and best_l["cost"] < math.inf:
+                    approach = math.hypot(r["position"][0] - (best_l["l"]["cell"][0] - 1.5), r["position"][2] - (best_l["l"]["cell"][1] + 0.5)) / (SIM["MAX_SPEED"] * 0.8)
+                    wait_s = jsround((best_l["cost"] - approach) * 10) / 10
+                    lift_info = {"id": best_l["l"]["id"], "waitS": wait_s}
+                    lift_pick[r["id"]] = best_l["l"]["id"]
                 else:
-                    reasons = [f"{js_to_fixed0(d)}m from task", f"{js_to_fixed0(r['battery'])}% battery", f"{workload.lower()} workload"]
-                if cong < 0.3:
-                    reasons.append("no route congestion")
-                cands.append({"robot_id": r["id"], "score": jsround(score * 1000) / 1000, "distance_m": jsround(d), "battery": jsround(r["battery"]),
-                              "workload": workload, "congestion": jsround(cong * 100) / 100, "health": r["health"], "reasons": reasons, "rejected_reason": None})
-            cands.sort(key=lambda c: -c["score"])
-            best = cands[0]
-            for c in cands[1:]:
-                c["rejected_reason"] = ("battery too low" if c["battery"] < 40 else "farther from task" if c["distance_m"] > best["distance_m"] * 1.5
-                                        else "high workload" if c["workload"] == "HIGH" else "lower score")
-            robot = S["robots"][best["robot_id"]]
-            idle.remove(robot)
-            task["status"] = "ASSIGNED"; task["assigned_robot"] = robot["id"]; task["assigned_tick"] = S["sim"]["tick"]
-            robot["current_task_id"] = task["id"]
-            self.rt[robot["id"]].planned_lift_id = lift_pick.get(robot["id"])   # _plan_to 跨樓層時優先使用稽核記錄的電梯
-            self._set_fsm(robot, "TASK_ASSIGNED")
-            self.decision_seq += 1
-            S["recent_decisions"].insert(0, {"id": f"D{self.decision_seq}", "tick": S["sim"]["tick"], "kind": "TASK_ASSIGNMENT", "task_id": task["id"],
-                                             "selected_robot": robot["id"], "candidates": cands[:5], "weights": weights, "narrative": None})
-            if len(S["recent_decisions"]) > 50:
-                S["recent_decisions"].pop()
-            self.emit("TASK_ASSIGNED", "FLEET_MANAGER", "INFO", f"Task #{task['id']} assigned to {robot['id']} ({best['distance_m']}m, {best['battery']}%)", task_id=task["id"], robot_id=robot["id"])
+                    lift_info = {"id": "—", "waitS": 60}
+                d = flat + SIM["LIFT_XFLOOR_PENALTY_M"] + lift_info["waitS"] * SIM["MAX_SPEED"] * 0.8
+            zone = S["zones"].get(r["zone"]) if r["zone"] else None
+            cong = zone["congestion"] if zone else 0
+            tc = r["stats"]["tasks_completed"]
+            workload = "HIGH" if tc > 8 else "MEDIUM" if tc > 4 else "LOW"
+            score = (weights["distance"] * (1 - min(1, d / 120)) + weights["battery"] * (r["battery"] / 100)
+                     + weights["workload"] * (1 if workload == "LOW" else 0.6 if workload == "MEDIUM" else 0.2)
+                     + weights["congestion"] * (1 - cong) + weights["health"] * (r["health"] / 100))
+            if lift_info:
+                reasons = [f"{js_to_fixed0(flat)}m ground", f"+{SIM['LIFT_XFLOOR_PENALTY_M']}m cross-floor via {lift_info['id']}",
+                           f"est. lift wait {lift_info['waitS']:g}s", f"{js_to_fixed0(r['battery'])}% battery"]
+            else:
+                reasons = [f"{js_to_fixed0(d)}m from task", f"{js_to_fixed0(r['battery'])}% battery", f"{workload.lower()} workload"]
+            if cong < 0.3:
+                reasons.append("no route congestion")
+            cands.append({"robot_id": r["id"], "score": jsround(score * 1000) / 1000, "distance_m": jsround(d), "battery": jsround(r["battery"]),
+                          "workload": workload, "congestion": jsround(cong * 100) / 100, "health": r["health"], "reasons": reasons, "rejected_reason": None})
+        cands.sort(key=lambda c: -c["score"])
+        best = cands[0]
+        for c in cands[1:]:
+            c["rejected_reason"] = ("battery too low" if c["battery"] < 40 else "farther from task" if c["distance_m"] > best["distance_m"] * 1.5
+                                    else "high workload" if c["workload"] == "HIGH" else "lower score")
+        return cands, lift_pick
+
+    def assign_task(self, task: dict, robot: dict, cands: list[dict], lift_pick: dict, *, command_id: str | None = None) -> None:
+        S = self.state
+        weights = self.DISPATCH_WEIGHTS
+        best = next(c for c in cands if c["robot_id"] == robot["id"])
+        task["status"] = "ASSIGNED"; task["assigned_robot"] = robot["id"]; task["assigned_tick"] = S["sim"]["tick"]
+        robot["current_task_id"] = task["id"]
+        self.rt[robot["id"]].planned_lift_id = lift_pick.get(robot["id"])   # _plan_to 跨樓層時優先使用稽核記錄的電梯
+        self._set_fsm(robot, "TASK_ASSIGNED")
+        self.decision_seq += 1
+        S["recent_decisions"].insert(0, {"id": f"D{self.decision_seq}", "tick": S["sim"]["tick"], "kind": "TASK_ASSIGNMENT", "task_id": task["id"],
+                                         "selected_robot": robot["id"], "candidates": cands[:5], "weights": weights, "narrative": None})
+        if len(S["recent_decisions"]) > 50:
+            S["recent_decisions"].pop()
+        self.emit("TASK_ASSIGNED", "FLEET_MANAGER", "INFO", f"Task #{task['id']} assigned to {robot['id']} ({best['distance_m']}m, {best['battery']}%)", task_id=task["id"], robot_id=robot["id"], payload={"command_id": command_id} if command_id else None)
+
+    def _assign_tasks(self) -> None:
+        priority = {"CRITICAL": 0, "HIGH": 1, "NORMAL": 2, "LOW": 3}
+        waiting = sorted((t for t in self.state["tasks"].values() if t["status"] == "WAITING" and not t.get("dispatch_hold")), key=lambda t: (priority[t["priority"]], t["created_tick"]))
+        for task in waiting:
+            if task["source"] not in self.loc:
+                task["status"] = "FAILED"
+                continue
+            cands, lifts = self.rank_candidates(task)
+            if not cands:
+                break
+            self.assign_task(task, self.state["robots"][cands[0]["robot_id"]], cands, lifts)
 
     def _prune_tasks(self) -> None:
         S = self.state; tick = S["sim"]["tick"]
@@ -1490,7 +1503,10 @@ class SimEngine:
                     nt = None
                     if t:
                         t["status"] = "TRANSFERRED"; t["completed_tick"] = now
-                        nt = self.create_task(t["type"], "HIGH", t["source"], t["destination"]); nt["parent_task_id"] = t["id"]
+                        nt = self.create_task(t["type"], "HIGH", t["source"], t["destination"], t["load_units"]); nt["parent_task_id"] = t["id"]
+                        if self.confirm_dispatch:
+                            nt.update(dispatch_policy="SQUAD_CONFIRM", dispatch_hold=True,
+                                      dispatch_hold_reason="载货故障，需要人工处理载荷交接" if before["load"]["current"] else "等待人工确认指派")
                     r["current_task_id"] = None; r["path"] = []
                     self.release_robot_from_lift(r["id"]); self.rt[r["id"]].pending = None
                     self.emit("ROBOT_OFFLINE", "USER", "CRITICAL", f"{r['id']} failure injected — OFFLINE", robot_id=r["id"],

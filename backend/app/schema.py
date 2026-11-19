@@ -274,6 +274,9 @@ class TaskState(_Base):
     deadline_tick: Optional[int] = None
     eta_s: Optional[float] = None
     load_units: int = Field(default=1, ge=1)
+    dispatch_policy: Literal["AUTO", "SQUAD_CONFIRM"] = "AUTO"
+    dispatch_hold: bool = False
+    dispatch_hold_reason: Optional[str] = None
 
 
 # ─────────────────────────────────────────────────────────────

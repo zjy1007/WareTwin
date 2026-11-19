@@ -44,7 +44,9 @@ def investigate_fleet(incident: dict, state: dict[str, Any]) -> dict:
     result.update(scope="DEVICE_AND_TASK", original_task=deepcopy(original), replacement_task=deepcopy(replacement),
                   task_query_tick=state["sim"]["tick"],
                   replacement_observation="LIVE" if replacement["id"] in state["tasks"] else "AT_FAULT",
-                  summary="原任务已转交；替代任务由原 Fleet Manager 调度，设备恢复与任务完成分别跟踪")
+                  summary=("原任务已转交；替代任务等待人工确认指派，设备恢复与任务完成分别跟踪"
+                           if replacement.get("dispatch_hold") else
+                           "原任务已转交；替代任务由 Fleet Manager 调度，设备恢复与任务完成分别跟踪"))
     return result
 
 

@@ -32,7 +32,7 @@ class DecisionService:
                 version = self.conn.execute('SELECT COALESCE(MAX(version),0)+1 FROM squad_decisions WHERE squad_id=?', (squad['id'],)).fetchone()[0]
                 decision_id = identifier('DEC-')
                 basis = {'task_ids': [t['id'] for t in detail['tasks']], 'results': results,
-                         'summary': '仅解除仿真设备故障；替代任务继续由 Fleet Manager 调度，任务完成另行验证。'}
+                         'summary': '仅解除仿真设备故障；业务接替请查看独立任务指派卡，任务完成另行验证。'}
                 self.conn.execute('INSERT INTO squad_decisions VALUES(?,?,?,?,?,?,?,?,?)',
                                   (decision_id, squad['id'], version, squad['run_id'], squad['cycle'], 'CLEAR_ROBOT_FAILURE', 'PROPOSED', json.dumps(basis), now))
                 self.conn.execute("UPDATE squads SET status='WAITING_APPROVAL',reason=NULL,updated_at=? WHERE id=?", (now, squad['id']))

@@ -26,6 +26,15 @@ class Verifier:
                     'business_applicable': replacement is not None, 'stable_ticks': 0, 'last_tick': None,
                     'device_deadline': None, 'business_deadline': squad['fault_tick'] + 6000,
                     'device_evidence': None, 'business_evidence': None, 'blocked_kind': None}
+            if replacement and replacement.get('dispatch_policy') == 'SQUAD_CONFIRM':
+                live = state['tasks'].get(replacement['id'])
+                if 'business_started_tick' not in p:
+                    p['business_started_tick'] = None
+                    p['business_deadline'] = None
+                if p['business_started_tick'] is None and live and live.get('assigned_tick') is not None:
+                    p['business_started_tick'] = live['assigned_tick']
+                    p['business_deadline'] = live['assigned_tick'] + 6000
+                p['waiting_dispatch_ticks'] = (p['business_started_tick'] if p['business_started_tick'] is not None else tick) - squad['fault_tick']
             before = (p['device_recovered'], p['business_recovered'])
             if replacement and not p['business_recovered']:
                 task = state['tasks'].get(replacement['id'])
@@ -65,9 +74,14 @@ class Verifier:
                     elif tick >= p['device_deadline']:
                         p['blocked_kind'] = 'DEVICE_TIMEOUT'
                         reason = '设备验证超过 100 个仿真 Tick，尚未取得连续 10 Tick 稳定证据'
-                if not reason and replacement and not p['business_recovered'] and tick >= p['business_deadline']:
+                if not reason and replacement and not p['business_recovered'] and p['business_deadline'] is not None and tick >= p['business_deadline']:
                     p['blocked_kind'] = 'BUSINESS_TIMEOUT'
                     reason = '替代任务在累计 6000 个运行 Tick 内未完成'
+            if replacement and not p['business_recovered']:
+                live = state['tasks'].get(replacement['id'])
+                if live and live['status'] in ('TRANSFERRED', 'FAILED', 'CANCELLED') and p.get('blocked_kind') != 'BUSINESS_INTERRUPTED':
+                    p['blocked_kind'] = 'BUSINESS_INTERRUPTED'
+                    reason = '承接任务已中断，请查看关联的新故障小队；不能将原任务记为已完成'
             p['last_tick'] = tick
             with self.conn:
                 self.conn.execute('INSERT OR REPLACE INTO squad_verifications VALUES(?,?)', (squad['id'], json.dumps(p)))

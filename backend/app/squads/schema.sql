@@ -64,3 +64,24 @@ CREATE TABLE IF NOT EXISTS squad_task_completions (
   run_id TEXT NOT NULL, task_id TEXT NOT NULL, tick INTEGER NOT NULL, event TEXT NOT NULL,
   PRIMARY KEY(run_id,task_id)
 );
+
+CREATE TABLE IF NOT EXISTS squad_messages (
+  id TEXT PRIMARY KEY, sequence INTEGER NOT NULL UNIQUE, run_id TEXT NOT NULL,
+  squad_id TEXT NOT NULL, sender_type TEXT NOT NULL, sender_id TEXT NOT NULL,
+  kind TEXT NOT NULL, text TEXT NOT NULL, payload TEXT NOT NULL,
+  robot_id TEXT, task_id TEXT, source_event_id TEXT, reply_to TEXT,
+  created_at REAL NOT NULL, tick INTEGER NOT NULL, dedup_key TEXT NOT NULL,
+  UNIQUE(squad_id,dedup_key)
+);
+CREATE INDEX IF NOT EXISTS ix_messages_squad_sequence ON squad_messages(squad_id,sequence);
+CREATE TABLE IF NOT EXISTS squad_dispatch_proposals (
+  id TEXT PRIMARY KEY, squad_id TEXT NOT NULL, run_id TEXT NOT NULL,
+  task_id TEXT NOT NULL, robot_id TEXT NOT NULL, version INTEGER NOT NULL,
+  status TEXT NOT NULL, candidates TEXT NOT NULL, created_tick INTEGER NOT NULL,
+  client_message_id TEXT NOT NULL, UNIQUE(squad_id,version), UNIQUE(squad_id,client_message_id)
+);
+CREATE TABLE IF NOT EXISTS squad_dispatch_commands (
+  id TEXT PRIMARY KEY, proposal_id TEXT NOT NULL UNIQUE, squad_id TEXT NOT NULL,
+  run_id TEXT NOT NULL, status TEXT NOT NULL, receipt TEXT NOT NULL,
+  applied_tick INTEGER NOT NULL
+);
