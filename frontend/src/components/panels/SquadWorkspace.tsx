@@ -1,7 +1,7 @@
 import { SquadProgress } from "./SquadProgress";
 import { LeaderOverview } from "./LeaderOverview";
 import { useEffect, useState } from "react";
-import { SquadChat } from "./SquadChat";
+import { SquadIncident } from "./SquadIncident";
 import { useCollaboration } from "../../state/collaboration";
 import { SelectedRobotPanel, LiveCameraPanel, EventLogPanel } from "./RightPanels";
 import { useStore } from "../../state/store";
@@ -52,7 +52,7 @@ export function SquadWorkspace({ collapsed, onToggle }: { collapsed: boolean; on
         {!d && <p>尚无故障小队。打开 R07 验证场景，重置并准备后注入故障；调查、审批和恢复验收将在此连续展示。</p>}
         {data.squads.length > 0 && <select aria-label="选择小队" value={data.selected} onChange={(e) => data.select(e.target.value)}>{data.squads.map((s) => <option key={s.id} value={s.id}>{s.robot_id} · {labels[s.status]} · {s.id.slice(0, 11)}</option>)}</select>}
         {d && <>
-          <SquadChat key={d.id} detail={d} busy={busy} online={data.online && !data.error} onAct={act} onRobot={focusRobot} />
+          <SquadIncident key={d.id} detail={d} busy={busy} online={data.online && !data.error} onAct={act} onRobot={focusRobot} />
           <details className="squad-technical"><summary>处理进度、任务链与验收详情</summary><SquadProgress detail={d} busy={busy} online={data.online} onAct={act} onRobot={robot} onTask={task} /></details>
           {focusedTask && <section className="squad-card" aria-label="所选任务详情"><h3>{focusedTask.id} · 任务详情</h3><p>{focusedTask.status} · {focusedTask.source} → {focusedTask.destination}</p><p>承接机器人 {focusedTask.assigned_robot ?? "待分配"}</p><button className="btn" onClick={() => setFocusedTask(null)}>关闭任务详情</button></section>}
           <details className="squad-technical"><summary>技术详情 · Agent、命令与原始证据</summary>

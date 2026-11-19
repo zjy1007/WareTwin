@@ -593,3 +593,41 @@ table.dt.full td { white-space: normal; }
 .robot-chat-bubble > span { font-size: 11px; line-height: 1.6; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .robot-chat-bubble.fault { border-color: var(--red); }
 .robot-chat-bubble.fault strong { color: var(--red); }
+/* Squad incident workspace: overview, collaboration and event history. */
+.incident-design { padding-top: 16px; }
+.incident-title { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+.incident-title h2, .incident-title h3 { margin: 0; }
+.incident-title small, .incident-surface small, .incident-footer small { color: var(--muted); }
+.incident-title h2 { margin-top: 6px; font-size: 21px; }
+.incident-badge { border-radius: 20px; padding: 4px 9px; background: #263e60; color: #8fc4ff; font-size: 11px; flex-shrink: 0; }
+.incident-badge.warning { background: #482329; color: #ff7676; }
+.incident-surface, .incident-agent-entry { background: var(--panel-2); border: 1px solid var(--border); border-radius: 16px; padding: 18px; margin-bottom: 18px; }
+.incident-surface p { line-height: 1.7; overflow-wrap: anywhere; }
+.incident-surface h3 { margin-top: 0; }
+.incident-warning { color: #ffbf28; }
+.incident-steps { display: flex; gap: 5px; padding: 0; margin: 12px 0 20px; list-style: none; }
+.incident-steps li { flex: 1; text-align: center; color: var(--muted); font-size: 11px; }
+.incident-steps li span { display: block; height: 5px; border-radius: 8px; background: var(--border-strong); margin-bottom: 7px; }
+.incident-steps .done span, .incident-steps .current span { background: #438cff; }
+.incident-steps .blocked span { background: #efa600; }
+.incident-steps .blocked { color: #ffbf28; }
+.incident-tabs { display: flex; gap: 4px; margin-bottom: 20px; }
+.incident-tabs button { flex: 1; border: 1px solid transparent; border-radius: 24px; background: transparent; color: var(--muted); padding: 9px 3px; cursor: pointer; font: inherit; font-size: 12px; }
+.incident-tabs button[aria-pressed=true] { color: var(--text); background: var(--panel-2); border-color: #438cff; }
+.incident-intervention { border: 1px solid #8c6514; background: #29241b; border-radius: 16px; padding: 18px; margin-bottom: 18px; }
+.incident-intervention h3 { margin-top: 0; color: #ffca48; }
+.incident-intervention p { line-height: 1.7; }
+.incident-summary { margin: 0 0 14px; }
+.incident-summary > div { display: flex; justify-content: space-between; gap: 12px; padding: 16px 0; border-bottom: 1px solid var(--border); }
+.incident-summary dt { color: var(--muted); }
+.incident-summary dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.incident-agent-entry { width: 100%; text-align: left; color: var(--text); cursor: pointer; font: inherit; }
+.incident-agent-entry span { display: block; color: var(--muted); margin-top: 8px; font-size: 12px; }
+.incident-timeline ol { list-style: none; padding-left: 10px; }
+.incident-timeline li { padding: 0 0 22px 20px; border-left: 1px solid var(--border-strong); position: relative; overflow-wrap: anywhere; }
+.incident-timeline li:before { content: ''; position: absolute; left: -5px; top: 4px; width: 9px; height: 9px; border-radius: 50%; background: #438cff; }
+.incident-timeline p { color: var(--muted); font-size: 12px; }
+.incident-footer { border-top: 1px solid var(--border); padding: 18px 0; }
+.incident-footer > details { margin-top: 12px; }
+.incident-footer summary, .incident-surface summary { color: #8fc4ff; cursor: pointer; }
+.incident-design [hidden] { display: none; }
