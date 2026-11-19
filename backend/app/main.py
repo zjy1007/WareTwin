@@ -41,6 +41,7 @@ from .sim.whatif import run_whatif, WhatIfBusy
 from .sim.navgrid import load_layout
 from .sim import squad_scenario
 from .squads.store import SquadStore
+from .squads.command_center import CommandCenter
 from .squads.chat import SquadChat
 from .squads.agents import InvestigationWorker
 from .squads.decisions import DecisionService
@@ -76,6 +77,7 @@ class TwinServer:
         self.squad_worker = InvestigationWorker(self.squads)
         self.squad_decisions = DecisionService(self.squads)
         self.squad_verifier = Verifier(self.squads)
+        self.command_center = CommandCenter(self)
         self._pending_events: deque[tuple[str, list[dict[str, Any]]]] = deque()
         self.clients: set[WebSocket] = set()
         self.speed = 1
@@ -178,6 +180,7 @@ class TwinServer:
             self.squad_chat.project_comments()
             self.squad_chat.recommend(self.engine)
             self.squad_verifier.observe(self.engine.state)
+            self.command_center.poll()
         except Exception as e:
             self.loop_errors += 1
             self.last_error = f"collaboration db/worker: {type(e).__name__}: {e}"[:300]
@@ -883,3 +886,38 @@ async def post_sim(body: SimControlBody, request: Request) -> dict[str, Any]:
     elif body.action == "RESET": server.reset(body.seed)
     if body.speed is not None: server.speed = body.speed
     return health_payload()
+
+
+class LeaderDecisionAction(BaseModel):
+    version: int = Field(ge=1)
+    client_id: str = Field(min_length=1,max_length=100)
+    action: Literal['APPROVE','REJECT','DEFER','ANALYZE']
+    reason: str = Field(default='',max_length=2000)
+    question: str = Field(default='',max_length=2000)
+
+
+class LeaderCommandBody(BaseModel):
+    client_id: str = Field(min_length=1,max_length=100)
+    question: str = Field(min_length=1,max_length=2000)
+    squad_ids: list[str] | None = None
+
+
+@app.get('/api/v1/command-center')
+async def command_center_snapshot():
+    return server.command_center.snapshot()
+
+
+@app.post('/api/v1/command-center/decisions/{decision_id}')
+async def command_center_decision(decision_id: str, body: LeaderDecisionAction, request: Request):
+    throttle(request,'mutate')
+    server.capture_events()
+    server.collaboration_maintenance()
+    result=chat_call(lambda: server.command_center.act(decision_id,body.model_dump()))
+    await server.after_ticks()
+    return result
+
+
+@app.post('/api/v1/command-center/commands')
+async def command_center_command(body: LeaderCommandBody, request: Request):
+    throttle(request,'ai')
+    return chat_call(lambda: server.command_center.submit(body.model_dump()))

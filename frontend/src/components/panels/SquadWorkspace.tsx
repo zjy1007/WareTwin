@@ -1,6 +1,6 @@
 import { SquadProgress } from "./SquadProgress";
-import { LeaderOverview } from "./LeaderOverview";
-import { useEffect, useState } from "react";
+import { LeaderCommandCenter } from "./LeaderCommandCenter";
+import { useEffect, useRef, useState } from "react";
 import { SquadIncident } from "./SquadIncident";
 import { useCollaboration } from "../../state/collaboration";
 import { SelectedRobotPanel, LiveCameraPanel, EventLogPanel } from "./RightPanels";
@@ -11,6 +11,9 @@ const labels: Record<string, string> = { INVESTIGATING: "调查中", WAITING_APP
 
 export function SquadWorkspace({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
   const [tab, setTab] = useState<typeof tabs[number]>("Squad");
+  const [fromLeader, setFromLeader] = useState(false);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const leaderScroll = useRef(0);
   const [focusedTask, setFocusedTask] = useState<TaskReference | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -38,11 +41,11 @@ export function SquadWorkspace({ collapsed, onToggle }: { collapsed: boolean; on
     catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
-  function openSquad(id: string) { setFocusedTask(null); data.select(id); setTab("Squad"); }
+  function openSquad(id: string) { leaderScroll.current = contentRef.current?.scrollTop ?? 0; setFromLeader(true); setFocusedTask(null); data.select(id); useCollaboration.getState().open(id); setTab("Squad"); }
   return <aside className="col-right squad-workspace" aria-label="协作工作台">
     <header className="workspace-heading">{!collapsed && <div><small>OPERATIONS WORKSPACE</small><h3>协作工作台</h3></div>}<button onClick={onToggle} aria-label={collapsed ? "展开协作工作台" : "收起协作工作台"} aria-expanded={!collapsed}>{collapsed ? "‹" : "›"}</button></header>
     <nav className="workspace-tabs" aria-label="工作台导航">{tabs.map((t) => <button key={t} className={tab === t ? "active" : ""} aria-pressed={tab === t} onClick={() => { setTab(t); if (collapsed) onToggle(); }}>{t}{t === "Squad" && <sup>{data.squads.length}</sup>}</button>)}</nav>
-    <div className="workspace-content" hidden={collapsed}>
+    <div ref={contentRef} className="workspace-content" hidden={collapsed}>
       {(error || data.error) && <p role="alert">{error || data.error}</p>}
       {!data.online && <p className="workspace-demo">请连接后端以查询真实协作记录。</p>}
       <div hidden={tab !== "详情"}><SelectedRobotPanel /><LiveCameraPanel /><EventLogPanel /></div>
@@ -52,7 +55,7 @@ export function SquadWorkspace({ collapsed, onToggle }: { collapsed: boolean; on
         {!d && <p>尚无故障小队。打开 R07 验证场景，重置并准备后注入故障；调查、审批和恢复验收将在此连续展示。</p>}
         {data.squads.length > 0 && <select aria-label="选择小队" value={data.selected} onChange={(e) => data.select(e.target.value)}>{data.squads.map((s) => <option key={s.id} value={s.id}>{s.robot_id} · {labels[s.status]} · {s.id.slice(0, 11)}</option>)}</select>}
         {d && <>
-          <SquadIncident key={d.id} detail={d} busy={busy} online={data.online && !data.error} onAct={act} onRobot={focusRobot} />
+          <SquadIncident onReturn={fromLeader ? () => { setTab("队长"); setFromLeader(false); requestAnimationFrame(() => { if (contentRef.current) contentRef.current.scrollTop = leaderScroll.current; }); } : undefined} key={d.id} detail={d} busy={busy} online={data.online && !data.error} onAct={act} onRobot={focusRobot} />
           <details className="squad-technical"><summary>处理进度、任务链与验收详情</summary><SquadProgress detail={d} busy={busy} online={data.online} onAct={act} onRobot={robot} onTask={task} /></details>
           {focusedTask && <section className="squad-card" aria-label="所选任务详情"><h3>{focusedTask.id} · 任务详情</h3><p>{focusedTask.status} · {focusedTask.source} → {focusedTask.destination}</p><p>承接机器人 {focusedTask.assigned_robot ?? "待分配"}</p><button className="btn" onClick={() => setFocusedTask(null)}>关闭任务详情</button></section>}
           <details className="squad-technical"><summary>技术详情 · Agent、命令与原始证据</summary>
@@ -65,7 +68,7 @@ export function SquadWorkspace({ collapsed, onToggle }: { collapsed: boolean; on
         </>}
       </div>
       <div hidden={tab !== "What-if"}><h2>仓储 What-if</h2><p>复制当前仓储仿真，比较候选场景。恢复审批由 Squad 中的真实方案处理。</p><button className="workspace-primary" onClick={() => store.setDrawer("whatif")}>打开仓储 What-if 工具</button></div>
-      <div hidden={tab !== "队长"}><LeaderOverview squads={data.squads} runId={data.runId} online={data.online} stale={!!data.error} onSquad={openSquad} onScenarios={() => store.setDrawer("scenarios")} onCitation={(c) => { if (c.robot_id) robot(c.robot_id); else if (c.squad_id) openSquad(c.squad_id); else store.setModal(c.task_id ? "tasks" : "audit"); }} /></div>
+      <div hidden={tab !== "队长"}><LeaderCommandCenter runId={data.runId} online={data.online} stale={!!data.error} onSquad={openSquad} onRobot={focusRobot} /></div>
     </div>{!collapsed && <footer className="workspace-footer">● 后端持久化协作数据 · {data.online ? "已连接" : "离线"}</footer>}
   </aside>;
 }

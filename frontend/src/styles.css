@@ -631,3 +631,46 @@ table.dt.full td { white-space: normal; }
 .incident-footer > details { margin-top: 12px; }
 .incident-footer summary, .incident-surface summary { color: #8fc4ff; cursor: pointer; }
 .incident-design [hidden] { display: none; }
+
+/* Global multi-agent command center. */
+.leader-command-center { padding-top: 14px; }
+.command-section { border: 1px solid var(--border); border-radius: 14px; padding: 14px; margin-bottom: 14px; }
+.leader-command-center header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.workspace-content .leader-command-center h2 { font-size: 15px; margin: 0; }
+.command-tag { border-radius: 16px; padding: 3px 7px; font-size: 10px; background: #36251e; color: #ff9d66; white-space: nowrap; }
+.command-metrics { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 6px; margin: 18px 0 10px; }
+.command-metrics button { border: none; background: transparent; color: var(--text); text-align: left; padding: 5px 2px; cursor: pointer; border-radius: 5px; }
+.command-metrics button[aria-pressed=true] { background: var(--panel-2); outline: 1px solid var(--accent); }
+.command-metrics strong { display: block; font-size: 24px; font-weight: 500; margin-bottom: 8px; }
+.command-metrics span, .command-section > small { font-size: 10px; color: var(--muted); }
+.command-decision { display: block; width: 100%; text-align: left; border: none; border-radius: 10px; padding: 14px; margin: 12px 0; background: var(--panel-2); color: var(--text); cursor: pointer; font: inherit; }
+.command-decision strong { font-size: 12px; line-height: 1.6; }
+.command-decision footer { display: flex; justify-content: space-between; gap: 8px; color: #7bbaff; font-size: 10px; margin-top: 12px; }
+.command-decision p { color: var(--muted); font-size: 11px; line-height: 1.7; }
+.priority-HIGH { background: #402532; color: #ff7683; }
+.priority-LOW { color: #90b4e8; background: #203047; }
+.command-squad-row { width: 100%; display: flex; align-items: center; gap: 10px; padding: 16px 0; background: none; border: none; border-bottom: 1px solid var(--border); color: var(--text); cursor: pointer; text-align: left; font: inherit; }
+.command-squad-row > div { flex: 1; min-width: 0; }
+.command-squad-row strong { font-size: 12px; }
+.command-squad-row > span:last-child { font-size: 10px; color: #8dc1ff; flex-shrink: 0; }
+.workspace-content .command-squad-row p { font-size: 11px; color: var(--muted); margin: 5px 0 0; overflow-wrap: anywhere; }
+.command-robot { flex-shrink: 0; background: #1c3551; color: #65adff; padding: 8px; border-radius: 9px; }
+.command-empty { font-size: 12px; color: var(--muted); padding: 12px 0; }
+.command-section summary { color: var(--muted); font-size: 11px; cursor: pointer; }
+.command-section select { max-width: 110px; font-size: 11px; }
+.command-history-row { width: 100%; background: none; color: var(--text); border: none; border-bottom: 1px solid var(--border); padding: 10px 0; text-align: left; cursor: pointer; }
+.command-input > p, .command-input > small { color: var(--muted); font-size: 11px; }
+.command-input form { display: flex; gap: 8px; margin-top: 12px; align-items: flex-end; }
+.command-input textarea { width: 100%; min-height: 48px; max-height: 160px; border: 1px solid var(--border-strong); border-radius: 16px; padding: 10px; background: transparent; color: var(--text); resize: vertical; font: inherit; font-size: 12px; }
+.command-result { padding: 14px 0; border-bottom: 1px solid var(--border); }
+.command-result p { white-space: pre-wrap; font-size: 12px; overflow-wrap: anywhere; }
+.command-result small { color: var(--muted); font-size: 10px; }
+.command-detail { position: fixed; right: 12px; top: 70px; bottom: 24px; width: min(520px,calc(100vw - 24px)); z-index: 70; overflow: auto; padding: 20px; border: 1px solid var(--border-strong); background: var(--panel); border-radius: 14px; box-shadow: -20px 0 100px #0009; }
+.command-detail pre { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; color: var(--muted); }
+.command-detail p { line-height: 1.8; font-size: 12px; }
+.command-actions { display: flex; gap: 6px; flex-wrap: wrap; margin: 20px 0; }
+.command-wide { position: fixed; top: 70px; bottom: 24px; right: 24px; width: min(850px,calc(100vw - 48px)); background: var(--panel); padding: 22px; overflow: auto; z-index: 60; border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 0 0 100vmax #0008; }
+.squad-workspace:has(.incident-chat-active) .workspace-content { overflow-y: auto; }
+.squad-workspace .workspace-content:has(> div:not([hidden]) .incident-chat-active) { overflow: hidden; }
+.command-input form > .btn { flex-shrink: 0; min-width: 52px; white-space: nowrap; }
+.command-input form > .btn { flex-shrink: 0; min-width: 52px; white-space: nowrap; }
