@@ -16,6 +16,7 @@ import os
 import time
 import uuid
 from contextlib import asynccontextmanager
+from copy import deepcopy
 from collections import deque
 from typing import Any, Callable
 
@@ -197,7 +198,7 @@ class TwinServer:
             d = {k: v for k, v in cur.items() if prev.get(k) != v}
             if d:
                 out[rid] = d
-            prev_sent[rid] = cur
+            prev_sent[rid] = deepcopy(cur)
         return out
 
     def make_patch(self) -> dict[str, Any]:

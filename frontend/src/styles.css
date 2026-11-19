@@ -462,3 +462,5 @@ table.dt.full td { white-space: normal; }
 .leader-technical { margin-top: 16px; color: var(--muted); font-size: 10px; }
 .leader-technical summary { cursor: pointer; }
 .workspace-content .leader-empty { padding: 14px 0; }
+
+.inj-target-status { flex-basis: 100%; color: var(--muted); font-size: 11px; }

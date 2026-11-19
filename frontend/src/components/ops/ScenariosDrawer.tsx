@@ -45,8 +45,10 @@ export function ScenariosDrawer() {
         <R07ScenarioPanel />
 
         <Row title="Robot Failure" demo="05" desc="Robot goes offline; its task is re-queued to another robot">
-          <select value={robot} onChange={(e) => setRobot(e.target.value)}>{robots.map((r) => <option key={r.id} value={r.id}>{r.id} · {r.status.toLowerCase()} · {Math.round(r.battery)}%</option>)}</select>
+          {/* Keep native menu labels stable while live telemetry updates. */}
+          <select aria-label="Robot Failure target" aria-describedby="robot-failure-status" value={robot} onChange={(e) => setRobot(e.target.value)}>{robots.map((r) => <option key={r.id} value={r.id}>{r.id}</option>)}</select>
           <button className="btn danger" onClick={() => fire({ kind: "ROBOT_FAILURE", robot_id: robot })}>Fail</button>
+          <span id="robot-failure-status" className="inj-target-status">{twin.robots[robot] ? `${robot} · ${twin.robots[robot].status.toLowerCase()} · ${Math.round(twin.robots[robot].battery)}%` : "Robot unavailable"}</span>
         </Row>
         <Row title="Low Battery" demo="02" desc="Set battery to 8% — watch task hand-off and charger scheduling">
           <select value={robot} onChange={(e) => setRobot(e.target.value)}>{robots.map((r) => <option key={r.id} value={r.id}>{r.id}</option>)}</select>
