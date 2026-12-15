@@ -64,6 +64,7 @@ export function useSquads() {
     void refreshRef.current();
     const connect = () => {
       if (stopped) return;
+      liveSince.current = Date.now() / 1000;
       socket = new WebSocket(`${API_URL.replace(/^http/, "ws")}/ws/squads?after_sequence=${cursor.current}`);
       socket.onmessage = async (event) => {
         const message = JSON.parse(event.data);
@@ -72,6 +73,14 @@ export function useSquads() {
           if (stopped) return;
           const events = message.events as Array<{ payload?: { message?: ChatMessage } }>;
           useCollaboration.getState().ingest(events.flatMap((event) => event.payload?.message ? [event.payload.message] : []), liveSince.current);
+          const newest = events.map(e => e.payload?.message).reverse().find(m =>
+            m?.run_id === useCollaboration.getState().runId && m.created_at > liveSince.current &&
+            m.sequence > cursor.current && ["LEADER_READING","LEADER_REQUESTED","LEADER_CHECKED","LEADER_HOLD","LEADER_COMPARING","LEADER_DECISION"].includes(m.kind) && m.robot_id);
+          if (newest?.robot_id) {
+            const store = useStore.getState();
+            const robot = store.twin.robots[newest.robot_id];
+            if (robot) { store.setActiveFloor(robot.floor); store.select(robot.id); }
+          }
           cursor.current = Math.max(cursor.current, message.sequence);
         }
       };

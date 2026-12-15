@@ -20,6 +20,7 @@ export function SquadChat({ detail: d, online, busy, onAct, onRobot, onBack }: {
   const messages = useCollaboration((s) => s.messages[d.id] ?? EMPTY_MESSAGES);
   const focusMessage = useCollaboration((s) => s.focusMessage);
   const robots = useStore((s) => s.twin.robots);
+  const followed = useCollaboration(s => s.follow);
   const paused = useStore((s) => s.paused);
   const liveTasks = useStore((s) => s.twin.tasks);
   const [dispatch, setDispatch] = useState<Dispatch | null>(null);
@@ -153,6 +154,9 @@ export function SquadChat({ detail: d, online, busy, onAct, onRobot, onBack }: {
       <button className="btn" disabled={locked} onClick={() => void propose()}>刷新推荐</button>
     </section>}
     {d.status === 'WAITING_APPROVAL' && repair && <section className="squad-card chat-repair" aria-label="设备恢复审批卡"><h3>设备恢复方案 · v{repair.version}</h3><p>{repair.basis.summary}</p><p>业务指派与设备恢复独立审批。</p><button className="workspace-primary" disabled={locked} onClick={() => onAct(`squads/${d.id}/approve`, { decision_id: repair.id, version: repair.version, approved: true })}>批准恢复 {d.incident.robot_id}</button><button className="btn" disabled={locked} onClick={() => onAct(`squads/${d.id}/approve`, { decision_id: repair.id, version: repair.version, approved: false })}>拒绝恢复方案</button></section>}
+    {replacement?.assigned_robot && replacement.status !== 'COMPLETED' && !readonly &&
+      <button className="btn" onClick={() => useCollaboration.getState().setFollow(followed === replacement.assigned_robot ? null : replacement.assigned_robot)}>
+        {followed === replacement.assigned_robot ? '结束跟车' : '跟随接替车 ' + replacement.assigned_robot}</button>}
     {paused && !readonly && replacement?.assigned_robot && replacement.status !== 'COMPLETED' && <button className="btn" onClick={() => simControl.play()}>已接单，继续运行仿真</button>}
     {error && <p role="alert" className="chat-notice">{error}</p>}
     </div><div className="chat-dock"><div className="chat-quick-actions" aria-label="群快捷操作">{[['investigate','重新调查'],['verify','重新检测'],['review','人工核实'],['device','设备控制'],['dispatch','查询/指派']].map(([id,label]) => <button key={id} className="btn" disabled={!online || (id === 'investigate' && (readonly || d.status !== 'BLOCKED' || d.commands.some(c => ['APPLIED','UNCERTAIN'].includes(c.status))))} onClick={() => setPanel(id)}>{label}</button>)}</div>

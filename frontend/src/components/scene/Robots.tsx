@@ -1,4 +1,5 @@
-import { useMemo, useRef } from "react";
+import { useCollaboration } from "../../state/collaboration";
+import { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { Html, Line } from "@react-three/drei";
 import * as THREE from "three";
@@ -177,6 +178,60 @@ function RobotPath({ r, selected }: { r: RobotState; selected: boolean }) {
   );
 }
 
+function ReviewOverlay() {
+  const ring = useRef<THREE.Mesh>(null);
+  const pulseStart = useRef(0);
+  const messages = useCollaboration(s => s.messages);
+  const run = useCollaboration(s => s.runId);
+  const robots = useStore(s => s.twin.robots);
+  const tasks = useStore(s => s.twin.tasks);
+  const floor = useStore(s => s.activeFloor);
+  const event = useMemo(() => Object.values(messages).flat().filter(m => m.run_id === run &&
+    (m.kind.startsWith("LEADER_") || m.kind === "DISPATCH_PROPOSAL")).sort((a,b) => b.sequence-a.sequence)[0], [messages, run]);
+  const r = event?.robot_id ? robots[event.robot_id] : undefined;
+  useFrame(() => {
+    if (!ring.current || !event || !pulseStart.current) return;
+    const elapsed = (Date.now() - pulseStart.current) / 1000;
+    ring.current.scale.setScalar(elapsed < 1 ? 1 + 0.35 * Math.sin(Math.PI * elapsed) : 1);
+  });
+  useEffect(() => {
+    pulseStart.current = event && Date.now()/1000 - event.created_at < 3 &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches ? Date.now() : 0;
+  }, [event]);
+  if (!event || !r || (floor !== "all" && floor !== "exploded" && floor !== r.floor) ||
+      !event.task_id || !tasks[event.task_id]?.dispatch_hold ||
+      !["INITIAL","READING","HOLD","REQUESTED","CHECKED","COMPARING","DECISION"].includes(event.payload.phase ?? "")) return null;
+  const y = (FLOOR_ELEV[r.floor] ?? 0) + (floor === "exploded" && r.floor === 2 ? 5 : 0) + 0.12;
+  const phase = event.payload.phase;
+  const observations = event.payload.evidence as Record<string, {candidates?: {robot_id:string}[]; orders?: {eligible:string[]}[]}>;
+  const rows = observations?.["FLEET.ranking"]?.candidates ?? observations?.initial_candidates?.candidates;
+  const urgent = observations?.["FLEET.conflicts"]?.orders?.flatMap(o => o.eligible) ?? [];
+  const caption = phase === "HOLD" ? "证据不足 · 暂缓" : phase === "DECISION" ? "待确认接替" :
+    phase === "COMPARING" ? "比较候选" : phase === "REQUESTED" ? "派发补查" :
+    phase === "CHECKED" ? (event.payload.tool?.startsWith("ROBOT") ? "Robot 回报" : "Fleet 回报") : "候选复核";
+  const points = event.payload.path?.map(([x,z]): [number,number,number] => [x+0.5,y,z+0.5]);
+  return <group>
+    {["COMPARING","DECISION","CHECKED"].includes(phase ?? "") && rows?.slice(0,2).map(({robot_id}) => {
+      const other = robots[robot_id];
+      if (!other || other.id === r.id || other.floor !== r.floor) return null;
+      const conflict = urgent.includes(other.id);
+      const color = conflict ? "#ff957a" : "#6fceff";
+      return <group key={other.id} position={[other.position[0],y,other.position[2]]}>
+        <mesh rotation-x={-Math.PI/2}><ringGeometry args={[0.86,1,40]}/><meshBasicMaterial color={color}/></mesh>
+        <Html position={[0,2.5,0]} center><span style={{background:"#102038",color,whiteSpace:"nowrap",padding:"3px 7px",borderRadius:4}}>
+          {other.id} · {conflict ? "急单专线" : "合格候选"}</span></Html>
+      </group>;
+    })}
+    <mesh ref={ring} position={[r.position[0],y,r.position[2]]} rotation-x={-Math.PI/2}>
+    <ringGeometry args={[0.85,1.06,40]}/><meshBasicMaterial color="#ffc65a"/></mesh>
+    <Html position={[r.position[0],y + 2.5,r.position[2]]} center>
+      <span style={{background:"#352b17",color:"#ffdc91",padding:"3px 7px",whiteSpace:"nowrap",borderRadius:4}}>
+        {r.id} · {caption}{urgent.includes(r.id) ? " · 急单专线" : ""}
+      </span></Html>
+    {points && points.length > 1 && <Line points={points} color="#ffc65a" dashed dashSize={0.6} gapSize={0.3} lineWidth={3}/>}
+  </group>;
+}
+
 export function Robots({ lite = false }: { lite?: boolean }) {
   const robots = useStore((s) => s.twin.robots);
   const selected = useStore((s) => s.selectedRobot);
@@ -188,6 +243,7 @@ export function Robots({ lite = false }: { lite?: boolean }) {
   const visible = (r: RobotState) => activeFloor === "all" || r.floor === activeFloor || !!r.lift_id;
   return (
     <group>
+      {!lite && <ReviewOverlay/>}
       {Object.values(robots).filter(visible).map((r) => (
         <group key={r.id}>
           <RobotMesh r={r} selected={r.id === selected} onSelect={() => select(r.id)} showLabel={showLabels && !lite} lite={lite} />

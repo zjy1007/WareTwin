@@ -5,6 +5,7 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { EffectComposer, Bloom, N8AO, Vignette } from "@react-three/postprocessing";
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
+import { useCollaboration } from "../../state/collaboration";
 import { layout, useStore } from "../../state/store";
 import { WarehouseShell } from "./WarehouseShell";
 import { RackInstances } from "./RackInstances";
@@ -17,6 +18,13 @@ import { Mezzanine, FLOOR_ELEV } from "./Mezzanine";
 
 const W = layout.size.width, D = layout.size.depth;
 
+// Aim from the inside of the perimeter when the robot is parked beside an outer wall.
+function approachCamera(x: number, y: number, z: number) {
+  const offsetX = x < layout.size.width / 2 ? 9 : -9;
+  const offsetZ = z < layout.size.depth / 2 ? 8 : -8;
+  return new THREE.Vector3(x + offsetX, y + 18, z + offsetZ);
+}
+
 /** 相機聚焦動畫：focusTarget 改變時平滑移動 OrbitControls target */
 function CameraRig({ controls }: { controls: React.RefObject<OrbitControlsImpl> }) {
   const focusTarget = useStore((s) => s.focusTarget);
@@ -25,26 +33,46 @@ function CameraRig({ controls }: { controls: React.RefObject<OrbitControlsImpl> 
   const robots = useStore((s) => s.twin.robots);
   const goal = useRef<THREE.Vector3 | null>(null);
   const camGoal = useRef<THREE.Vector3 | null>(null);
+  const followed = useCollaboration(s => s.follow);
+  useEffect(() => {
+    const orbit = controls.current;
+    const stop = () => {
+      goal.current = null;
+      camGoal.current = null;
+      useCollaboration.getState().setFollow(null);
+    };
+    orbit?.addEventListener("start", stop);
+    return () => orbit?.removeEventListener("start", stop);
+  }, [controls]);
   const prevSel = useRef(selected);
   useEffect(() => {
-    if (focusTarget) { goal.current = new THREE.Vector3(...focusTarget); camGoal.current = new THREE.Vector3(focusTarget[0], 28, focusTarget[2] + 26); }
+    if (focusTarget) { goal.current = new THREE.Vector3(...focusTarget); camGoal.current = approachCamera(...focusTarget); }
   }, [focusTarget]);
   useEffect(() => {
     if (selected && selected !== prevSel.current) {
       const r = robots[selected];
       if (r) { const ey = FLOOR_ELEV[r.floor] ?? 0;
         goal.current = new THREE.Vector3(r.position[0], ey + 0.5, r.position[2]); // 沿走道方向 (x 軸) 看過去，避免被前方貨架擋住
-        camGoal.current = new THREE.Vector3(r.position[0] + 16, ey + 11, r.position[2] + 2.5); }
+        camGoal.current = approachCamera(r.position[0], ey, r.position[2]); }
     }
     prevSel.current = selected;
   }, [selected, robots]);
   useFrame(({ camera }, dt) => {
-    const c = controls.current; if (!c || !goal.current) return;
+    const c = controls.current;
+    if (!c) return;
+    const tracking = followed ? robots[followed] : null;
+    if (tracking) {
+      const [x,,z] = tracking.position;
+      const y = FLOOR_ELEV[tracking.floor] ?? 0;
+      (goal.current ??= new THREE.Vector3()).set(x, y + 0.5, z);
+      camGoal.current = approachCamera(x, y, z);
+    }
+    if (!goal.current) return;
     const k = 1 - Math.pow(0.001, dt);
     c.target.lerp(goal.current, k);
     if (camGoal.current) camera.position.lerp(camGoal.current, k);
     c.update();
-    if (c.target.distanceTo(goal.current) < 0.05) { goal.current = null; camGoal.current = null; focus(null); }
+    if (!tracking && c.target.distanceTo(goal.current) < 0.05) { goal.current = null; camGoal.current = null; focus(null); }
   });
   return null;
 }

@@ -15,6 +15,8 @@ export function mergeMessages(previous: ChatMessage[], incoming: ChatMessage[]) 
 }
 
 type CollaborationState = {
+  follow: string | null;
+  setFollow: (id: string | null) => void;
   runId: string | null;
   messages: Record<string, ChatMessage[]>;
   bubbles: ChatMessage[];
@@ -28,6 +30,7 @@ type CollaborationState = {
   open: (squadId: string, messageId?: string) => void;
 };
 export const useCollaboration = create<CollaborationState>((set) => ({
+  follow: null, setFollow: (follow) => set({follow}),
   runId: null, messages: {}, bubbles: [], announced: [], openedSquad: null, focusMessage: null,
   setRun: (runId) => set((s) => s.runId === runId ? {} : { runId, decisionContext: undefined, bubbles: [], announced: [], openedSquad: null, focusMessage: null, messages: {} }),
   ingest: (incoming, liveSince) => set((s) => {
