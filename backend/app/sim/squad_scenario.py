@@ -78,3 +78,11 @@ def fail(engine: SimEngine, evidence: dict[str, Any]) -> tuple[SimEngine, dict[s
                   fault_tick=event["tick"], failure_event_id=event["id"])
     candidate.state["sim"].update(mode="PAUSED", speed=1)
     return candidate, record
+
+
+def pending_orders(branch):
+    """Read-only upstream work orders. These do not allocate a simulated vehicle."""
+    if branch == "conflict":
+        return [dict(id="EXP-17", priority="CRITICAL", status="待接单，尚未分配，未占用车辆", assigned_robot=None,
+                     qualification="加急专线授权", certified=["R09"])]
+    return []

@@ -85,3 +85,8 @@ CREATE TABLE IF NOT EXISTS squad_dispatch_commands (
   run_id TEXT NOT NULL, status TEXT NOT NULL, receipt TEXT NOT NULL,
   applied_tick INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS squad_leader_reviews (
+  squad_id TEXT PRIMARY KEY REFERENCES squads(id), run_id TEXT NOT NULL,
+  phase TEXT NOT NULL, body TEXT NOT NULL
+);

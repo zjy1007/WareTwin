@@ -43,6 +43,7 @@ from .sim import squad_scenario
 from .squads.store import SquadStore
 from .squads.command_center import CommandCenter
 from .squads.chat import SquadChat
+from .squads.analysis import LeaderReview
 from .squads.agents import InvestigationWorker
 from .squads.decisions import DecisionService
 from .squads.verifier import Verifier
@@ -74,6 +75,7 @@ class TwinServer:
         self.squads.activate_run(self.run_id)
         self.squad_chat = SquadChat(self.squads)
         self.squad_chat.activate_run(self.run_id)
+        self.leader_review = LeaderReview(self)
         self.squad_worker = InvestigationWorker(self.squads)
         self.squad_decisions = DecisionService(self.squads)
         self.squad_verifier = Verifier(self.squads)
@@ -178,7 +180,8 @@ class TwinServer:
             self.squad_worker.poll(self.run_id, self.engine.state)
             self.squad_decisions.propose(self.engine.state)
             self.squad_chat.project_comments()
-            self.squad_chat.recommend(self.engine)
+            self.leader_review.poll()
+            self.squad_chat.recommend(self.engine, skip=self.leader_review.sid)
             self.squad_verifier.observe(self.engine.state)
             self.command_center.poll()
         except Exception as e:
@@ -372,6 +375,7 @@ class TwinServer:
 
     def install_engine(self, engine: SimEngine, run_id: str) -> None:
         # Preserve the outgoing run's events even if SQLite is temporarily down.
+        self.leader_review.reset()
         self.squads.activate_run(run_id)
         self.squad_chat.activate_run(run_id)
         engine.confirm_dispatch = self.dispatch_policy == "SQUAD_CONFIRM"
@@ -570,6 +574,7 @@ async def post_inject(body: dict[str, Any], request: Request) -> dict[str, Any]:
 
 class StartSquadScenario(BaseModel):
     confirm_reset: bool = False
+    leader_branch: Literal["available", "occupied", "conflict", "unknown"] | None = None
 
 
 class FailSquadScenario(BaseModel):
@@ -584,11 +589,13 @@ async def start_squad_scenario(body: StartSquadScenario, request: Request) -> di
     run_id = uuid.uuid4().hex[:8]
     try:
         engine, evidence = squad_scenario.prepare(server.layout, run_id)
+        evidence["leader_branch"] = body.leader_branch
         server.db.save_squad_scenario(evidence)
     except ValueError as e:
         raise HTTPException(409, str(e))
     server.seed = 42
     server.install_engine(engine, run_id)
+    server.leader_review.reset(body.leader_branch)
     server.paused = True
     server.speed = 1
     await server.after_ticks()
@@ -646,6 +653,19 @@ async def get_squad(squad_id: str) -> dict[str, Any]:
     if detail is None:
         raise HTTPException(404, "unknown squad")
     return detail
+
+
+class RetryLeaderAnalysis(BaseModel):
+    analysis_id: str
+
+
+@app.post("/api/v1/squads/{squad_id}/analyses")
+async def retry_leader_analysis(squad_id: str, body: RetryLeaderAnalysis, request: Request):
+    throttle(request, "ai")
+    try:
+        return {"analysis_id": server.leader_review.retry(squad_id, body.analysis_id)}
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
 
 
 @app.post("/api/v1/squad-tasks/{task_id}/retry")

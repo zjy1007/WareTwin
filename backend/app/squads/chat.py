@@ -20,6 +20,7 @@ class SquadChat:
     def __init__(self, store: SquadStore):
         self.store = store
         self.conn = store.conn
+        self.unverified_run = None
 
     def _detail(self, sid: str, *, writable=False) -> dict:
         d = self.store.detail(sid)
@@ -218,7 +219,7 @@ class SquadChat:
                 return '没有可用跨楼层货梯'
         return None
 
-    def propose(self, sid: str, engine, rid: str | None, client_id: str, *, automatic=False) -> dict:
+    def propose(self, sid: str, engine, rid: str | None, client_id: str, *, automatic=False, on_proposed=None) -> dict:
         d = self._detail(sid, writable=True)
         existing = self.store._rows('SELECT * FROM squad_dispatch_proposals WHERE squad_id=? AND client_message_id=?', (sid, client_id))
         if existing:
@@ -227,6 +228,8 @@ class SquadChat:
         if result['reason']:
             raise ValueError(result['reason'])
         rid = rid or result['candidates'][0]['robot_id']
+        if self.unverified_run == d['run_id'] and d['incident']['robot_id'] == 'R07':
+            raise ValueError('实时状态缺失，暂缓指派')
         if rid not in [c['robot_id'] for c in result['candidates']]:
             raise ValueError('机器人当前不可用，请刷新候选')
         pid = identifier('DP-')
@@ -239,13 +242,17 @@ class SquadChat:
                 self.message(d, 'OPERATOR', 'DISPATCH_REQUEST', f"@{rid} 请求指派替代任务 {result['task']['id']}，等待确认。", result['tick'], 'request:' + client_id, payload={'mentions': [rid]})
             self.message(d, 'INCIDENT_LEADER', 'DISPATCH_PROPOSAL', f"建议由 @{rid} 接替 {result['task']['id']}。请确认指派；推荐不占用机器人。", result['tick'], 'proposal:' + pid,
                          task_id=result['task']['id'], payload={'proposal_id': pid, 'version': version, 'mentions': [rid], 'candidates': result['candidates']})
+            if on_proposed is not None:
+                on_proposed(pid, version)
         return self.candidates(sid, engine)['proposal']
 
-    def recommend(self, engine) -> None:
+    def recommend(self, engine, skip=None) -> None:
         # A single initial recommendation; refresh/change is explicit, not a stream of proposals.
         rows = self.store._rows("""SELECT s.id FROM squads s LEFT JOIN squad_dispatch_proposals p ON p.squad_id=s.id
             WHERE s.run_id=? AND s.status NOT IN ('CANCELLED','RESOLVED') AND p.id IS NULL""", (self.store.active_run,))
         for row in rows:
+            if row['id'] == skip:
+                continue
             result = self.candidates(row['id'], engine)
             task = result['task']
             if not task or not task.get('dispatch_hold'):
