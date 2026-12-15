@@ -5,7 +5,7 @@ export type ChatMessage = {
   sender_type: "USER" | "ROBOT" | "AGENT"; sender_id: string; kind: string;
   text: string; tick: number; created_at: number; robot_id: string | null;
   task_id: string | null; source_event_id: string | null; reply_to: string | null;
-  payload: { bubble?: boolean; event_type?: string; mentions?: string[]; related_squad_id?: string; proposal_id?: string; version?: number };
+  payload: { round?: number; tool?: string; checks?: string[]; model?: string; analysis_id?: string; phase?: string; references?: string[]; path?: [number, number][]; mode?: string; evidence?: Record<string, unknown>; bubble?: boolean; event_type?: string; mentions?: string[]; related_squad_id?: string; proposal_id?: string; version?: number };
 };
 
 export function mergeMessages(previous: ChatMessage[], incoming: ChatMessage[]) {

@@ -1,3 +1,4 @@
+import { LeaderTrace } from "./LeaderTrace";
 import { useEffect, useRef, useState } from "react";
 import { squadRequest, type SquadDetail, type TaskReference } from "../../services/squads";
 import { useCollaboration, type ChatMessage } from "../../state/collaboration";
@@ -46,6 +47,10 @@ export function SquadChat({ detail: d, online, busy, onAct, onRobot, onBack }: {
     : liveTasks[captured.id] ?? dispatch?.task ?? captured : null;
   const original = d.incident.evidence.original_task_after ?? d.incident.evidence.original_task;
   const proposal = dispatch?.proposal;
+  const latest = messages.slice().reverse().find(m => m.payload.analysis_id);
+  const steps = latest ? messages.filter(m => m.payload.analysis_id === latest.payload.analysis_id) : [];
+  const traceVisible = latest &&
+    (!latest.payload.proposal_id || !proposal || proposal.id === latest.payload.proposal_id);
   const repair = d.decisions[d.decisions.length - 1];
   const mention = /@([a-z0-9]*)$/i.exec(text);
   const mentions = mention ? ['Leader', 'Robot', 'Fleet', ...Object.keys(robots)].filter((rid) => rid.toLowerCase().startsWith(mention[1].toLowerCase())).slice(0, 8) : [];
@@ -77,7 +82,9 @@ export function SquadChat({ detail: d, online, busy, onAct, onRobot, onBack }: {
     return () => { stopped = true; clearInterval(timer); };
   }, [d.id, online]);
   useEffect(() => {
-    if (atBottom.current) scrollToBottom(); else setUnread(true);
+    if (traceVisible && latest && !focusMessage && atBottom.current) {
+      list.current?.querySelector(".leader-trace .trace-row:last-child")?.scrollIntoView({block:"nearest"});
+    } else if (atBottom.current) scrollToBottom(); else setUnread(true);
   }, [messages.length]);
   useEffect(() => {
     if (!focusMessage) return;
@@ -119,10 +126,15 @@ export function SquadChat({ detail: d, online, busy, onAct, onRobot, onBack }: {
     <div className="chat-messages" role="log" aria-label="群消息" onScroll={() => { const el = list.current; if (el) { atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 45; if (atBottom.current) setUnread(false); } }}>
       {hasMore && <button className="chat-history-button" disabled={sending} onClick={() => { atBottom.current = false; void loadHistory(messages[0]?.sequence).catch((e) => setError(e.message)); }}>加载更早消息</button>}
       {!messages.length && <p>暂无群消息，旧小队记录可在下方技术详情中查看。</p>}
-      {messages.filter(m => !(m.kind === 'PROGRESS' && (m.text.includes('开始第') || m.text.includes('已创建小队')))).map((m) => <article id={`chat-${m.id}`} key={m.id} className={`chat-message ${m.sender_type === 'USER' ? 'chat-user' : ''} ${m.kind === 'PROGRESS' && (m.text.includes('开始第') || m.text.includes('已创建小队')) ? 'chat-light-event' : ''} ${focusMessage === m.id ? 'chat-focused' : ''}`}>
+      {messages.filter(m => !(traceVisible && steps.includes(m) && !["HOLD","FAILED"].includes(m.payload.phase ?? "")) && !(m.kind === 'PROGRESS' && (m.text.includes('开始第') || m.text.includes('已创建小队')))).map((m) => <article id={`chat-${m.id}`} key={m.id} className={`chat-message ${m.sender_type === 'USER' ? 'chat-user' : ''} ${m.kind === 'PROGRESS' && (m.text.includes('开始第') || m.text.includes('已创建小队')) ? 'chat-light-event' : ''} ${focusMessage === m.id ? 'chat-focused' : ''}`}>
         <span className={`chat-avatar avatar-${m.sender_id.toLowerCase()}`} aria-hidden="true">{m.sender_type === 'USER' ? '人' : m.sender_id === 'INCIDENT_LEADER' ? '♛' : '🤖'}</span>
         <div className="chat-message-body"><div className="chat-message-heading"><strong>{m.sender_type === 'ROBOT' ? <button onClick={() => onRobot(m.sender_id)}>{m.sender_id}</button> : ({ ROBOT: 'Robot', FLEET: 'Fleet', INCIDENT_LEADER: '队长', OPERATOR: '你' } as Record<string, string>)[m.sender_id] ?? authors[m.sender_id] ?? m.sender_id}</strong>{m.sender_type !== 'USER' && <span className="chat-role-tag">{m.sender_type === 'ROBOT' ? '设备代理' : m.sender_id === 'SYSTEM' ? '系统' : 'Agent'}</span>}</div><div className="chat-bubble-line"><div className="chat-bubble">
         <p>{m.text}</p>
+        {m.payload.phase && m.robot_id && <button className="squad-text-button" onClick={() => onRobot(m.robot_id!)}>定位 {m.robot_id}</button>}
+        {m.payload.analysis_id && ["HOLD","FAILED"].includes(m.payload.phase ?? "") &&
+          messages.slice().reverse().find(item => item.payload.analysis_id)?.id === m.id &&
+          <button className="btn" disabled={locked} onClick={() => void execute(() => squadRequest(`squads/${d.id}/analyses`, {analysis_id:m.payload.analysis_id}))}>重新补查</button>}
+        {m.payload.evidence && <details><summary>{m.payload.mode ?? "协作调查"} · 查看证据</summary><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify(m.payload.evidence, null, 2)}</pre></details>}
         {!!m.payload.mentions?.length && <div className="chat-mentions">{m.payload.mentions.map((rid) => <button className="squad-text-button" key={rid} onClick={() => onRobot(rid)}>@{rid}</button>)}</div>}
         {m.kind === 'DISPATCH_PROPOSAL' && <small>{proposal && proposal.id === m.payload.proposal_id ? ({ PROPOSED: '待确认 · 操作卡见下方', APPLIED: '指派已应用', REJECTED: '候选已变化，请重新选择', SUPERSEDED: '已由新提案替代', CANCELLED: '已取消' } as Record<string, string>)[proposal.status] : '历史推荐 · 请以当前指派卡为准'}</small>}
         {m.payload.related_squad_id && <button className="btn" onClick={() => useCollaboration.getState().open(m.payload.related_squad_id!)}>查看新故障小队</button>}
@@ -130,11 +142,13 @@ export function SquadChat({ detail: d, online, busy, onAct, onRobot, onBack }: {
       </div><time className="chat-message-time" dateTime={new Date(m.created_at * 1000).toISOString()}>{new Date(m.created_at * 1000).toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' })}</time></div></div></article>)}
       {d.status === 'BLOCKED' && <article className="chat-intervention-card"><small>Squad · 系统</small><h3>⚠ 需要人工介入</h3><p>{d.reason ?? '请现场核实设备与任务状态。'}</p><dl><dt>设备</dt><dd>{d.incident.robot_id} · 移动机器人</dd><dt>当前状态</dt><dd>{robots[d.incident.robot_id]?.fsm ?? '未知'} · 电量 {Math.round(robots[d.incident.robot_id]?.battery ?? 0)}%</dd></dl><button className="workspace-primary" onClick={() => setPanel('review')} aria-expanded={showRequirements}>查看人工处理要求 →</button></article>}
     </div>
+    {traceVisible && <LeaderTrace key={latest.payload.analysis_id} steps={steps} onRobot={onRobot}/>}
     {unread && <button className="chat-unread btn" onClick={scrollToBottom}>有新消息 ↓</button>}
     {replacement?.dispatch_hold && <section className="squad-card chat-dispatch" aria-label="任务指派卡">
-      <div className="leader-section-heading"><h3>{dispatch?.reason?.includes('载货') ? '任务接替已暂停 · 等待货物交接' : '队长推荐 · 等待你确认'}</h3><small>候选快照 Tick {dispatch?.tick ?? '—'}</small></div>
+      <div className="leader-section-heading"><h3>{dispatch?.reason?.includes('载货') ? '任务接替已暂停 · 等待货物交接' : traceVisible && !proposal ? (['HOLD','FAILED'].includes(latest.payload.phase ?? '') ? '等待重新补查' : '正在分析接替方案') : '队长推荐 · 等待你确认'}</h3><small>候选快照 Tick {dispatch?.tick ?? '—'}</small></div>
       {dispatch?.reason && <p className="chat-notice">{dispatch.reason}</p>}
       {proposal?.status === 'PROPOSED' && <><p><strong>@{proposal.robot_id}</strong> 接替 {proposal.task_id} · v{proposal.version}</p><button className="workspace-primary" disabled={locked || !!dispatch?.reason} onClick={() => void execute(() => squadRequest(`squads/${d.id}/dispatch-proposals/${proposal.id}/confirm`, { version: proposal.version }))}>确认指派 {proposal.robot_id}</button></>}
+
       <details><summary>查看候选与改选</summary>{dispatch?.candidates.map((c) => <div className="chat-candidate" key={c.robot_id}><div><strong>@{c.robot_id} · 评分 {c.score}</strong><small>{c.distance_m} m · 电量 {c.battery}% · {c.workload === 'LOW' ? '低' : c.workload === 'MEDIUM' ? '中' : '高'}工作量</small></div><button className="btn" disabled={locked} onClick={() => void propose(c.robot_id)}>选择</button></div>)}{dispatch?.unavailable.map((c) => <p key={c.robot_id}>@{c.robot_id} · {c.reason}</p>)}</details>
       <button className="btn" disabled={locked} onClick={() => void propose()}>刷新推荐</button>
     </section>}

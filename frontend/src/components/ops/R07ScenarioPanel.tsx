@@ -16,6 +16,7 @@ export function R07ScenarioPanel() {
   const [evidence, setEvidence] = useState<Evidence | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [branch, setBranch] = useState("available");
   const [error, setError] = useState("");
   useEffect(() => {
     if (source !== "online") { setEvidence(null); return; }
@@ -32,7 +33,7 @@ export function R07ScenarioPanel() {
     try {
       const response = await fetch(`${API_URL}/api/v1/scenarios/r07${action === "refresh" ? "" : `/${action}`}`, action === "refresh" ? {} : {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(action === "start" ? { confirm_reset: true } : { run_id: evidence?.run_id }),
+        body: JSON.stringify(action === "start" ? { confirm_reset: true, leader_branch: branch } : { run_id: evidence?.run_id }),
       });
       if (!response.ok) {
         if (response.status === 404 || response.status === 409) setEvidence(null);
@@ -48,6 +49,7 @@ export function R07ScenarioPanel() {
   return <section className="inj-row" aria-label="R07 Squad 验证场景">
     <div className="inj-head"><b>R07 Squad 验证场景</b></div>
     <p className="inj-desc">准备会重置当前仿真。故障后自动暂停，保留原生任务转交。此处展示场景证据；调查、审批及双结果验证在右侧 Squad 工作台完成。</p>
+    <label>Leader 补查演练 <select value={branch} onChange={e => setBranch(e.target.value)}><option value="available">A · 首选仍可用</option><option value="occupied">B · 首选被占用</option><option value="conflict">C · 紧急工单资源冲突</option><option value="unknown">D · 实时状态缺失</option></select></label>
     <div className="inj-ctl">
       <button className="btn danger" disabled={source !== "online" || busy} onClick={() => setConfirmReset(true)}>重置并准备 R07</button>
       <button className="btn warn" disabled={source !== "online" || busy || evidence?.phase !== "PREPARED"} onClick={() => act("fail")}>注入故障并暂停</button>

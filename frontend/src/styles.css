@@ -717,3 +717,24 @@ table.dt.full td { white-space: normal; }
 .decision-confirm-backdrop > section > div { display: flex; justify-content: flex-end; gap: 12px; margin-top: 18px; }
 .decision-stage-history { padding: 10px; background: var(--panel-2); border-radius: 10px; }
 @media (max-width: 520px) { .command-detail.decision-workbench { right: 4px; width: calc(100vw - 8px); top: 60px; bottom: 4px; } .decision-header { flex-wrap: wrap; } }
+
+.leader-trace { margin: 8px 0; padding: 13px 15px; border: 1px solid #33547b; border-radius: 12px; background: linear-gradient(155deg,#122744,#0c1727 65%); color: #e0eaf8; font-size: 13px; overflow-wrap: anywhere; }
+.leader-trace .trace-title { display: flex; width: 100%; justify-content: space-between; align-items: center; color: #d7eaff; background: none; border: none; padding: 0 0 10px; cursor: pointer; }
+.trace-title span { color: #90c2ff; font-size: 12px; }
+.trace-row { position: relative; border-left: 1px solid #375a7d; padding: 0 0 10px 14px; margin-left: 4px; }
+.trace-row:last-child { border-color: transparent; padding-bottom: 0; }
+.trace-row::before { content: ""; position: absolute; width: 7px; height: 7px; border-radius: 50%; left: -4px; top: 6px; background: #59d6b4; }
+.trace-row.pending::before { background: #ffbf5b; }
+@media (prefers-reduced-motion: no-preference) {
+  .trace-row.pending::before { animation: review-glow 1.3s ease-in-out infinite alternate; }
+  @keyframes review-glow { to { box-shadow: 0 0 0 5px #ffc98030; } }
+}
+.trace-row strong { color: #a8d4ff; font-size: 12px; }
+.trace-row button { margin-left: 10px; }
+.leader-trace p { margin: 3px 0; line-height: 1.55; }
+.leader-trace details { margin-top: 8px; color: #acd2ff; font-size: 12px; }
+.leader-trace summary { cursor: pointer; }
+.leader-trace pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-ranking { display:flex; gap:5px; margin:6px 0; flex-wrap:wrap; }
+.review-ranking span { padding:4px 6px; border-radius:5px; font-size:12px; background:#1d334e; }
+.review-ranking .chosen { background:#12433f; color:#7bf4d2; box-shadow: inset 0 0 0 1px #31987d; }
