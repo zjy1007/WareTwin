@@ -42,14 +42,29 @@ REPLY_SCHEMA = {
 }
 
 
-def _client():
-    key = os.environ.get("OPENAI_API_KEY")
+class ModelSetupError(RuntimeError):
+    """Local setup failure with a safe, user-facing message."""
+
+
+def require_client():
+    key = os.environ.get("OPENAI_API_KEY", "").strip()
     if not key:
-        return None
+        raise ModelSetupError("后端没有读取到 OPENAI_API_KEY，请检查 backend/.env 并重启后端。")
     try:
         from openai import OpenAI
         return OpenAI(api_key=key, base_url=os.environ.get("OPENAI_BASE_URL") or None, timeout=30)
-    except Exception:
+    except ModuleNotFoundError as exc:
+        if exc.name == "openai":
+            raise ModelSetupError("当前后端环境缺少 openai SDK，请在该 Python 环境安装 backend/requirements.txt 中的依赖并重启。") from exc
+        raise ModelSetupError("模型 SDK 依赖不完整，请检查后端 Python 环境并重启。") from exc
+    except Exception as exc:
+        raise ModelSetupError("模型客户端初始化失败，请检查 SDK 版本、代理和 OPENAI_BASE_URL。") from exc
+
+
+def _client():
+    try:
+        return require_client()
+    except ModelSetupError:
         return None
 
 
